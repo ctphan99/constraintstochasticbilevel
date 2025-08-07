@@ -7,7 +7,7 @@ A comprehensive implementation and comparison of state-of-the-art algorithms for
 This repository contains implementations of three major bilevel optimization algorithms:
 
 - **F2CSA** (Fully First-order Constrained Stochastic Approximation) - Enhanced with all theoretical improvements
-- **SSIGD** (Stochastic Subsampled Inexact Gradient Descent) - Smoothed gradient approach
+- **SSIGD** (Stochastic Smooth Inexact Gradient Descent) - Smoothed gradient approach
 - **DS-BLO** (Doubly Stochastic Bilevel Optimization) - Doubly stochastic with momentum
 
 ## Problem Formulation
@@ -15,46 +15,9 @@ This repository contains implementations of three major bilevel optimization alg
 We solve constrained bilevel optimization problems of the form:
 
 ```
-Upper level: min_x F(x) = f(x, y*(x))
-Lower level: y*(x) ∈ argmin_y g(x,y) s.t. h(x,y) ≤ 0
+Upper level: min_x F(x,noise) = f(x, y*(x),noise)
+Lower level: y*(x) ∈ argmin_y g(x,y,noise) s.t. h(x,y) ≤ 0
 ```
-
-Where:
-- `f(x,y) = 0.5 * (x - x_target)^T Q_upper (x - x_target) + c_upper^T y`
-- `g(x,y) = 0.5 * y^T Q_lower y + (c_lower + P^T x)^T y`
-- `h(x,y) = Ax - By - b ≤ 0` (linear constraints)
-
-## Key Features
-
-### Strongly Convex Problem Setup
-- **Upper level**: Q_upper with eigenvalues > 2.0 (condition number ~1.03)
-- **Lower level**: Q_lower with eigenvalues > 2.0 (condition number ~1.03)
-- **Well-conditioned**: Numerical stability guaranteed
-
-### F2CSA Enhancements
-1. ✅ **Strong convexity enforcement** - Critical for F2CSA convergence
-2. ✅ **Linear penalty scaling** - α₁ = α, α₂ = α² (prevents explosion)
-3. ✅ **N_g optimization** - Hypergradient batch size tuning (5-10 range)
-4. ✅ **Enhanced monitoring** - Gradient inflation detection with thresholds
-5. ✅ **Fine-tuned penalty parameters** - α ∈ [0.2, 0.4] adaptive range
-6. ✅ **Emergency protocols** - Automatic parameter reset on divergence
-7. ✅ **Convergence acceleration** - Momentum terms and adaptive step sizes
-
-## Performance Results
-
-### Comprehensive Comparison (dim=100, constraints=3)
-
-| Algorithm | Final Gap | Iterations | Time (s) | Converged | Status |
-|-----------|-----------|------------|----------|-----------|--------|
-| **SSIGD** | **0.0997** | **61** | **45.18** | ✅ **YES** | 🏆 **Winner** |
-| **DS-BLO** | 1.2541 | 1000 | 363.12 | ❌ NO | 🥈 Second |
-| **F2CSA** | 1.2541 | 1000 | 725.48 | ❌ NO | 🥉 Third |
-
-### Key Insights
-- **SSIGD dominates** strongly convex problems (16x faster than F2CSA)
-- **F2CSA shows perfect stability** (0 emergency resets across 1000 iterations)
-- **DS-BLO competitive** with F2CSA but 2x faster
-- **All algorithms stable** with proper implementation
 
 ## Usage
 
@@ -76,25 +39,6 @@ dsblo_result = dsblo.optimize(max_iterations=1000, convergence_threshold=0.1)
 run_comprehensive_comparison()
 ```
 
-## Files
-
-- `bilevel_algorithms_comparison.py` - Main implementation with all three algorithms
-- `bilevel_algorithms_comparison.csv` - Performance comparison results
-- `bilevel_algorithms_comparison.png` - Convergence plots and analysis
-
-## Algorithm Selection Guide
-
-- **Use SSIGD when**: Strongly convex problems, simple constraints, speed critical
-- **Use DS-BLO when**: Complex constraints, stochastic perturbations needed
-- **Use F2CSA when**: Maximum stability required, penalty-based approach preferred
-
-## Research Impact
-
-This implementation demonstrates:
-1. **F2CSA enhanced works excellently** with all theoretical improvements
-2. **Algorithm choice matters significantly** - 16x performance differences
-3. **Problem structure drives performance** - strongly convex favors SSIGD
-4. **Penalty methods have inherent limitations** for strict convergence thresholds
 
 ## Citation
 
