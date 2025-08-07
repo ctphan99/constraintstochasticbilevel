@@ -19,11 +19,6 @@ Upper level: min_x F(x,noise) = f(x, y*(x),noise)
 Lower level: y*(x) ∈ argmin_y g(x,y,noise) s.t. h(x,y) ≤ 0
 ```
 
-### Key Insights
-- **F2CSA shows stability**
-- **DS-BLO competitive** with F2CSA but 2x faster
-- **All algorithms stable** with proper implementation
-
 ## Usage
 
 ```python
