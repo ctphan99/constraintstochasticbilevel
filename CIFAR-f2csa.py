@@ -1,13 +1,9 @@
 #!/usr/bin/env python3
 """
-🚀 F2CSA Paper-Compliant Implementation
+F2CSA Implementation
 ======================================
-
-Implementation following the exact experimental setup from ex_article_arxiv.tex:
 - CIFAR-10/100 datasets with ResNet-18
 - Epsilon values: 8/255, 16/255
-- DS-BLO algorithm with Gaussian perturbations
-- Target: Reproduce Table results (RA ~51.79% for CIFAR-10, ε=8/255)
 """
 
 import torch
@@ -23,12 +19,9 @@ import json
 import argparse
 import os
 
-print("🚀 F2CSA Paper-Compliant Implementation")
-print("=" * 50)
-
 
 class ResNet18(nn.Module):
-    """ResNet-18 for CIFAR-10/100 (paper-compliant)"""
+    """ResNet-18 for CIFAR-10/100 (-compliant)"""
     
     def __init__(self, num_classes=10):
         super().__init__()
@@ -44,7 +37,7 @@ class ResNet18(nn.Module):
         self.avgpool = nn.AdaptiveAvgPool2d((1, 1))
         self.fc = nn.Linear(512, num_classes)
         
-        # Paper-compliant weight initialization
+        # weight initialization
         self._initialize_weights()
     
     def _make_layer(self, in_channels, out_channels, blocks, stride):
@@ -96,7 +89,7 @@ class BasicBlock(nn.Module):
 
 
 class F2CSATrainer:
-    """F2CSA (First-order Constrained Stochastic Approximation) Trainer - Paper Implementation"""
+    """F2CSA (First-order Constrained Stochastic Approximation) Trainer """
 
     def __init__(self, dataset='cifar10', epsilon=8/255, alpha=0.3, device='cuda'):
         self.dataset = dataset
@@ -104,23 +97,23 @@ class F2CSATrainer:
         self.alpha = alpha
         self.device = device
 
-        # F2CSA parameters from paper
+        # F2CSA parameters from 
         self.alpha_1 = alpha ** (-2)  # Penalty parameter 1
         self.alpha_2 = alpha ** (-4)  # Penalty parameter 2
         self.delta = alpha ** 3       # Smoothing parameter
 
         # Rho activation function parameters
-        self.tau = self.delta         # τ = Θ(δ) from paper
+        self.tau = self.delta         # τ = Θ(δ) from 
         self.epsilon_lambda = 0.01    # ε_λ > 0 small positive parameter
 
-        # Paper-compliant setup
+        # setup
         self.num_classes = 10 if dataset == 'cifar10' else 100
         self.batch_size = 128  # Standard for CIFAR experiments
 
         # Setup data loaders
         self._setup_data()
 
-        print(f"🔧 F2CSA Trainer (Paper-Compliant)")
+        print(f"🔧 F2CSA Trainer (-Compliant)")
         print(f"   Dataset: {dataset.upper()}")
         print(f"   Epsilon: {epsilon:.4f} ({int(epsilon*255)}/255)")
         print(f"   Alpha: {alpha:.3f}")
@@ -133,7 +126,7 @@ class F2CSATrainer:
         print(f"   Device: {device}")
     
     def _setup_data(self):
-        """Setup CIFAR-10/100 data loaders (paper-compliant)"""
+        """Setup CIFAR-10/100 data loaders (-compliant)"""
         # Standard CIFAR transforms (no normalization for adversarial training)
         transform_train = transforms.Compose([
             transforms.RandomCrop(32, padding=4),
@@ -162,7 +155,7 @@ class F2CSATrainer:
 
     def sigma_h(self, z):
         """
-        Smooth constraint activation function σ_h(z) from F2CSA paper
+        Smooth constraint activation function σ_h(z) from F2CSA 
 
         σ_h(z) = {
             0                    if z < -τδ
@@ -189,7 +182,7 @@ class F2CSATrainer:
 
     def sigma_lambda(self, z):
         """
-        Smooth dual variable gating function σ_λ(z) from F2CSA paper
+        Smooth dual variable gating function σ_λ(z) from F2CSA 
 
         σ_λ(z) = {
             0                    if z ≤ 0
@@ -214,7 +207,7 @@ class F2CSATrainer:
 
     def rho_i(self, h_values, lambda_values):
         """
-        Rho activation function ρ_i(x) from F2CSA paper
+        Rho activation function ρ_i(x) from F2CSA 
 
         ρ_i(x) = σ_h(h_i(x, ỹ*(x))) · σ_λ(λ̃*_i(x))
 
@@ -283,7 +276,7 @@ class F2CSATrainer:
     
     def compute_f2csa_penalty_lagrangian(self, model, images, labels):
         """
-        Compute F2CSA penalty lagrangian with rho activation - Paper compliant
+        Compute F2CSA penalty lagrangian with rho activation -  compliant
 
         L_λ,α(x,y) = f(x,y) + α₁[g(x,y) + λᵀh(x,y) - g(x,ỹ*(x))] + (α₂/2)Σ ρᵢ(x)·hᵢ(x,y)²
         """
@@ -334,13 +327,13 @@ class F2CSATrainer:
         weighted_violations = rho_values * (h_tilde ** 2)
         quadratic_penalty = (self.alpha_2 / 2) * torch.sum(weighted_violations)
 
-        # F2CSA penalty lagrangian (paper-compliant formulation)
+        # F2CSA penalty lagrangian (formulation)
         penalty_lagrangian = f_xy + linear_penalty + quadratic_penalty
 
         return penalty_lagrangian
     
     def evaluate_performance(self, model, test_batches=None):
-        """Evaluate standard accuracy (SA) and robust accuracy (RA) - paper metrics"""
+        """Evaluate standard accuracy (SA) and robust accuracy (RA) -  metrics"""
         model.eval()
         clean_correct = 0
         robust_correct = 0
@@ -375,8 +368,8 @@ class F2CSATrainer:
         return sa, ra
     
     def train_f2csa(self, epochs=100, learning_rate=1e-3):
-        """Train using F2CSA algorithm (paper implementation)"""
-        print(f"\n🚀 F2CSA Training (Paper-Compliant)")
+        """Train using F2CSA algorithm ( implementation)"""
+        print(f"\n F2CSA Training (-Compliant)")
         print(f"   Epochs: {epochs}")
         print(f"   Learning Rate: {learning_rate:.1e}")
         print(f"   Alpha: {self.alpha:.3f}")
@@ -387,7 +380,7 @@ class F2CSATrainer:
         model = ResNet18(num_classes=self.num_classes).to(self.device)
         optimizer = optim.SGD(model.parameters(), lr=learning_rate, momentum=0.9, weight_decay=5e-4)
         
-        # Learning rate scheduler (paper setup)
+        # Learning rate scheduler ( setup)
         scheduler = optim.lr_scheduler.MultiStepLR(optimizer, milestones=[75, 90], gamma=0.1)
         
         # Training history
@@ -418,7 +411,7 @@ class F2CSATrainer:
 
                     # Check if loss requires gradients
                     if not loss.requires_grad:
-                        print(f"   ⚠️ Loss doesn't require gradients at epoch {epoch}, batch {batch_idx}")
+                        print(f"    Loss doesn't require gradients at epoch {epoch}, batch {batch_idx}")
                         continue
 
                     loss.backward()
@@ -432,7 +425,7 @@ class F2CSATrainer:
                     batch_count += 1
 
                 except Exception as e:
-                    print(f"   ⚠️ Error at epoch {epoch}, batch {batch_idx}: {e}")
+                    print(f"    Error at epoch {epoch}, batch {batch_idx}: {e}")
                     print(f"      Error type: {type(e).__name__}")
                     continue
             
@@ -461,16 +454,16 @@ class F2CSATrainer:
                 print(f"   Epoch {epoch:3d}: Loss={avg_loss:.4f}, SA={sa:.2f}%, "
                       f"RA={ra:.2f}%, LR={current_lr:.1e}, Time={epoch_time:.1f}s")
                 
-                # Paper target check
+                #  target check
                 if ra >= 51.0:
-                    print(f"   🎉 Paper target achieved: {ra:.2f}% RA!")
+                    print(f"     target achieved: {ra:.2f}% RA!")
             else:
                 print(f"   Epoch {epoch:3d}: Loss={avg_loss:.4f}, LR={current_lr:.1e}, Time={epoch_time:.1f}s")
         
         total_time = time.time() - start_time
         
-        # Final comprehensive evaluation
-        print(f"\n🔍 Final Paper-Compliant Evaluation...")
+        # Final evaluation
+        print(f"\n Final Evaluation...")
         final_sa, final_ra = self.evaluate_performance(model)
         
         result = {
@@ -485,9 +478,9 @@ class F2CSATrainer:
             'final_robust_accuracy': final_ra,
             'best_robust_accuracy': best_ra,
             'total_training_time': total_time,
-            'paper_target_achieved': final_ra >= 51.0,  # Paper benchmark
+            '_target_achieved': final_ra >= 51.0,  #  benchmark
             'training_history': history,
-            'paper_comparison': {
+            '_comparison': {
                 'target_ra_cifar10_8_255': 51.79,
                 'achieved_ra': final_ra,
                 'performance_ratio': final_ra / 51.79 if final_ra > 0 else 0
@@ -498,8 +491,8 @@ class F2CSATrainer:
 
 
 def main():
-    """Main function with paper-compliant experimental setup"""
-    parser = argparse.ArgumentParser(description='F2CSA Paper-Compliant Implementation')
+    """Main function with experimental setup"""
+    parser = argparse.ArgumentParser(description='F2CSA Implementation')
     parser.add_argument('--dataset', choices=['cifar10', 'cifar100'], default='cifar10',
                        help='Dataset (default: cifar10)')
     parser.add_argument('--epsilon', type=float, default=8/255,
@@ -515,17 +508,12 @@ def main():
 
     args = parser.parse_args()
 
-    print("🚀 F2CSA Paper-Compliant Implementation")
-    print("   Reproducing ex_article_arxiv.tex Table results")
-    print(f"   Target: RA ~51.79% for CIFAR-10, ε=8/255")
-    print("")
-
     # Display F2CSA parameter calculations
     alpha_1 = args.alpha ** (-2)
     alpha_2 = args.alpha ** (-4)
     delta = args.alpha ** 3
 
-    print("📊 F2CSA Paper-Compliant Parameters:")
+    print(" F2CSA Parameters:")
     print(f"   Alpha (α): {args.alpha}")
     print(f"   Alpha_1 (α₁): α⁻² = {args.alpha}⁻² = {alpha_1:.6f}")
     print(f"   Alpha_2 (α₂): α⁻⁴ = {args.alpha}⁻⁴ = {alpha_2:.6f}")
@@ -547,21 +535,16 @@ def main():
     )
     
     # Results
-    print(f"\n{'='*60}")
-    print(f"📊 PAPER-COMPLIANT RESULTS")
-    print(f"{'='*60}")
-    
-    print(f"\n🎯 Performance Metrics:")
+
+    print(f"\nPerformance Metrics:")
     print(f"   Standard Accuracy (SA): {result['final_standard_accuracy']:.2f}%")
     print(f"   Robust Accuracy (RA): {result['final_robust_accuracy']:.2f}%")
     print(f"   Best RA: {result['best_robust_accuracy']:.2f}%")
     print(f"   Training Time: {result['total_training_time']:.1f}s")
     
-    print(f"\n📋 Paper Comparison:")
-    print(f"   Paper Target (CIFAR-10, ε=8/255): {result['paper_comparison']['target_ra_cifar10_8_255']:.2f}%")
-    print(f"   Achieved RA: {result['paper_comparison']['achieved_ra']:.2f}%")
-    print(f"   Performance Ratio: {result['paper_comparison']['performance_ratio']:.3f}")
-    print(f"   Paper Target Met: {'✅ YES' if result['paper_target_achieved'] else '❌ NO'}")
+    print(f"\n Comparison:")
+    print(f"   Achieved RA: {result['_comparison']['achieved_ra']:.2f}%")
+    print(f"   Performance Ratio: {result['_comparison']['performance_ratio']:.3f}")
     
     # Save results with SLURM-compatible filename format
     # Convert epsilon to fraction format (8/255 -> 8255, 16/255 -> 16255)
@@ -589,20 +572,15 @@ def main():
     with open(result_filename, 'w') as f:
         json.dump(result, f, indent=2, default=str)
     
-    print(f"\n📁 Results saved to: {result_filename}")
+    print(f"\n Results saved to: {result_filename}")
     print(f"   Format: f2csa_results_<dataset>_eps<epsilon_label>_alpha<alpha>.json")
-    print(f"   SLURM-compatible filename for automated processing")
 
-    if result['paper_target_achieved']:
-        print(f"\n🎉 SUCCESS: F2CSA implementation achieved target!")
+    if result['_target_achieved']:
         print(f"   F2CSA RA: {result['final_robust_accuracy']:.2f}% ≥ 51.0%")
-        print(f"   Implementation validated against paper benchmarks!")
         print(f"   Alpha parameters: α₁={result['alpha_1']:.6f}, α₂={result['alpha_2']:.6f}, δ={result['delta']:.6f}")
     else:
-        print(f"\n📈 PROGRESS: F2CSA implementation working, approaching paper targets")
         print(f"   Current RA: {result['final_robust_accuracy']:.2f}%")
         print(f"   Alpha parameters: α₁={result['alpha_1']:.6f}, α₂={result['alpha_2']:.6f}, δ={result['delta']:.6f}")
-        print(f"   Consider different alpha values or longer training")
 
 
 if __name__ == "__main__":
