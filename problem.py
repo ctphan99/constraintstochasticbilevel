@@ -9,11 +9,10 @@ warnings.filterwarnings('ignore')
 
 class StronglyConvexBilevelProblem:
     """
-    Strongly convex constrained bilevel optimization problem for fair algorithm comparison
-    Based on working_bilevel_implementation.py with enforced strong convexity
+    Strongly convex constrained bilevel optimization problem for fair algorithm comparison with enforced strong convexity
     
-    Upper level: min_x F(x) = f(x, y*(x))
-    Lower level: y*(x) ∈ argmin_y g(x,y) s.t. h(x,y) ≤ 0
+    Upper level: min_x F(x,noise) = f(x, y*(x),noise)
+    Lower level: y*(x) ∈ argmin_y g(x,y,noise) s.t. h(x,y) ≤ 0
     
     where:
     - f(x,y) = 0.5 * (x - x_target)^T Q_upper (x - x_target) + c_upper^T y + noise
