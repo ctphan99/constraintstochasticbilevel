@@ -7,7 +7,7 @@ A comprehensive implementation and comparison of state-of-the-art algorithms for
 This repository contains implementations of three major bilevel optimization algorithms:
 
 - **F2CSA** (Fully First-order Constrained Stochastic Approximation) - Enhanced with all theoretical improvements
-- **SSIGD** (Stochastic Subsampled Inexact Gradient Descent) - Smoothed gradient approach
+- **SSIGD** (Stochastic Smooth Inexact Gradient Descent) - Smoothed gradient approach
 - **DS-BLO** (Doubly Stochastic Bilevel Optimization) - Doubly stochastic with momentum
 
 ## Problem Formulation
