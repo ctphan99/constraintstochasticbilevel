@@ -7,9 +7,9 @@ import argparse
 from typing import Optional
 
 from problem import StronglyConvexBilevelProblem
-from ssigd_stable_final import CorrectSSIGD
-from dsblo_optII import DSBLOOptII
-from f2csa_algorithm2_working import F2CSAAlgorithm2Working
+from ssigd import CorrectSSIGD
+from dsblo import DSBLOOptII
+from algorithm2 import F2CSAAlgorithm2Working
 
 def run_compare(
     dim: int = 50,
