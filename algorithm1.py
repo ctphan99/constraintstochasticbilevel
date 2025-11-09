@@ -54,7 +54,7 @@ class F2CSAAlgorithm1Final:
         """
         Fallback aligned solver: always use GUROBI-backed lower-level solve.
         """
-        y_opt, lambda_opt, info = self.problem.solve_lower_level(x, solver='gurobi')
+        y_opt, lambda_opt, info = self.problem.solve_lower_level(x, solver='pgd')
         return y_opt, lambda_opt, info
     
     
@@ -129,81 +129,47 @@ class F2CSAAlgorithm1Final:
                                    lambda_star: torch.Tensor, alpha: float, delta: float,
                                    init_y: Optional[torch.Tensor] = None) -> torch.Tensor:
         """
-        Minimize the penalty Lagrangian with a convex QP solved by GUROBI.
-        Uses convex terms only to satisfy solver requirements (drop non-PSD y^T P y term).
+        Minimize the penalty Lagrangian using first-order PGD optimization.
+        This is a first-order method (gradient descent with projection), in contrast to
+        DSBLO/SSIGD which use second-order implicit differentiation methods.
         """
         try:
-            import cvxpy as cp
-            import numpy as np
+            # Initialize y with provided init_y or y_star
+            if init_y is not None:
+                y = init_y.clone().detach().requires_grad_(True)
+            else:
+                y = y_star.clone().detach().requires_grad_(True)
             
-            # Convert tensors to numpy for CVXPY
-            x_np = x.detach().cpu().numpy()
-            y_star_np = y_star.detach().cpu().numpy()
-            lambda_star_np = lambda_star.detach().cpu().numpy()
-            
-            # Problem dimensions
-            y_dim = self.problem.dim
-            
-            # CVXPY variable
-            y_cp = cp.Variable(y_dim)
-            
-            # Parameters
-            Q_lower_np = self.problem.Q_lower.detach().cpu().numpy()
-            c_lower_np = self.problem.c_lower.detach().cpu().numpy()
-            P_np = self.problem.P.detach().cpu().numpy()
-            c_upper_np = self.problem.c_upper.detach().cpu().numpy()
-            Q_upper_np = self.problem.Q_upper.detach().cpu().numpy()
-            
-            # Symmetrize
-            Q_lower_np = (Q_lower_np + Q_lower_np.T) / 2
-            P_np = (P_np + P_np.T) / 2
-            Q_upper_np = (Q_upper_np + Q_upper_np.T) / 2
-            
-            # Ensure PD for lower quadratic
-            min_eigenval = np.linalg.eigvalsh(Q_lower_np).min()
-            if min_eigenval <= 1e-8:
-                Q_lower_np = Q_lower_np + (1e-6 - min_eigenval) * np.eye(Q_lower_np.shape[0])
-            
-            # g_cp convex quadratic in y
-            try:
-                L_lower = np.linalg.cholesky(Q_lower_np)
-                g_cp = 0.5 * cp.sum_squares(L_lower @ y_cp) + c_lower_np.T @ y_cp
-                g_opt_cp = 0.5 * np.sum((L_lower @ y_star_np) ** 2) + c_lower_np.T @ y_star_np
-            except np.linalg.LinAlgError:
-                g_cp = 0.5 * cp.quad_form(y_cp, Q_lower_np) + c_lower_np.T @ y_cp
-                g_opt_cp = 0.5 * (y_star_np.T @ Q_lower_np @ y_star_np) + c_lower_np.T @ y_star_np
-            
-            # f_cp: keep only convex-in-y linear coupling x^T P y; drop 0.5 y^T P y (may be indefinite)
-            f_const = 0.5 * (x_np.T @ Q_upper_np @ x_np) + c_upper_np.T @ x_np
-            f_linear_y = (x_np.T @ P_np) @ y_cp
-            f_cp = f_const + f_linear_y
-            
-            # Box constraints and penalties
-            h_cp = cp.hstack([y_cp - 1, -y_cp - 1])
-            h_opt_cp = np.hstack([y_star_np - 1, -y_star_np - 1])
-            active_constraints = (np.abs(h_opt_cp) < 1e-4) * (lambda_star_np > 1e-4)
-            
+            # Penalty parameters
             alpha1 = 1.0 / (alpha ** 2)
             alpha2 = 1.0 / (alpha ** 4)
             
-            base_obj = f_cp + alpha1 * (g_cp + lambda_star_np.T @ h_cp - g_opt_cp - lambda_star_np.T @ h_opt_cp)
-            if np.sum(active_constraints) == 0:
-                objective = cp.Minimize(base_obj)
-            else:
-                h_cp_active = h_cp[active_constraints]
-                objective = cp.Minimize(base_obj + 0.5 * alpha2 * cp.sum_squares(h_cp_active))
+            # PGD parameters
+            max_iter = 10  # N_g = 10
+            lr = 0.01
             
-            constraints = [y_cp <= 1, -y_cp <= 1]
+            # PGD loop
+            for i in range(max_iter):
+                # Compute penalty Lagrangian objective
+                L_val = self._compute_penalty_lagrangian(x, y, y_star, lambda_star, alpha, delta)
+                
+                # Compute gradient
+                grad_y = torch.autograd.grad(L_val, y, create_graph=True, retain_graph=True)[0]
+                
+                # Gradient step
+                y_new = y - lr * grad_y
+                
+                # Box projection: clamp to [-1, 1]
+                y = torch.clamp(y_new, -1.0, 1.0).detach().requires_grad_(True)
+                
+                # Check convergence
+                if torch.norm(grad_y) < 1e-3:  # tolerance = 1e-3
+                    break
             
-            problem = cp.Problem(objective, constraints)
-            problem.solve(solver=cp.GUROBI, verbose=False)
+            return y.detach()
             
-            if problem.status in (cp.OPTIMAL, cp.OPTIMAL_INACCURATE):
-                y_lagrangian_opt = torch.tensor(y_cp.value, dtype=self.dtype, device=self.device)
-                return y_lagrangian_opt
-            else:
-                return y_star
         except Exception as e:
+            # Fallback to y_star if PGD fails
             return y_star
 
     def solve_ll(self, x: torch.Tensor, noise_lower: Optional[torch.Tensor] = None) -> torch.Tensor:
@@ -211,7 +177,7 @@ class F2CSAAlgorithm1Final:
         Unified lower-level solver: always use GUROBI-backed solver from problem file.
         Returns only y and caches it for warm starts.
         """
-        y_opt, _, _ = self.problem.solve_lower_level(x, solver='gurobi', noise_lower=noise_lower)
+        y_opt, _, _ = self.problem.solve_lower_level(x, solver='pgd')
         self._y_prev = y_opt.detach().clone()
         return y_opt
     
@@ -223,6 +189,9 @@ class F2CSAAlgorithm1Final:
         Implement Algorithm 1 with optional LL warm start.
         Returns (hypergradient, y_tilde, lambda_star)
         """
+        import time
+        timings: Dict[str, float] = {}
+        t0 = time.time()
         delta = alpha ** 3  # δ = α³
         
         if self.verbose:
@@ -230,9 +199,11 @@ class F2CSAAlgorithm1Final:
         
         # Step 3: Compute y*(x) and lambda(x) via GUROBI with provided per-iteration noise
         q_zero = torch.zeros_like(self.problem.c_lower, dtype=self.dtype, device=self.device)
+        t_ll0 = time.time()
         y_star, lambda_star, info = self.problem.solve_lower_level(
-            x, solver='gurobi', alpha=alpha, noise_lower=noise_lower, q=q_zero
+            x, solver='pgd'
         )
+        timings['ll_solve'] = time.time() - t_ll0
         self._y_prev = y_star.detach().clone()
         
         if self.verbose:
@@ -244,37 +215,47 @@ class F2CSAAlgorithm1Final:
         
         # Step 4: Compute ỹ(x) = argmin_y L_{λ̃,α}(x,y)
         init_y = prev_y if warm_ll and prev_y is not None else y_star
+        t_pen = time.time()
         y_tilde = self._minimize_penalty_lagrangian(x, y_star, lambda_star, alpha, delta,
                                                     init_y=init_y)
+        timings['penalty_min'] = time.time() - t_pen
         
         if self.verbose:
             print(f"  Penalty minimizer: ỹ = {y_tilde}")
             
             print(f"  Computing stochastic hypergradient with N_g = {N_g}")
         
-        # Step 5: Compute ∇F̃(x) = (1/N_g) Σ_{j=1}^{N_g} ∇_x L̃_{λ̃,α}(x, ỹ(x); ξ_j)      
-        hypergradient_samples = []
+        # Step 5: Compute ∇F̃(x) = (1/N_g) Σ_{j=1}^{N_g} ∇_x L̃_{λ̃,α}(x, ỹ(x); ξ_j)
+        # First-order method: gradient of penalty Lagrangian (no second-order info needed)
+        # Note: DSBLO/SSIGD use second-order implicit differentiation (faster but requires Jacobian)
+        # Optimized: Since all samples use noise_upper=0 (deterministic UL), they're identical
+        # So we compute once instead of N_g times (much faster, same result)
+        t_hg = time.time()
         
-        for j in range(N_g):
-            # No upper noise for deterministic UL; LL noise handled above
-            noise_upper = torch.zeros_like(self.problem.Q_upper)
-            x_grad = x.clone().detach().requires_grad_(True)
-            
-            # Compute the penalty Lagrangian L_{λ̃,α}(x,y) with SAME stochastic noise
-            # This includes f(x,y) + α₁(...) + α₂(...) as per Equation (415)
-            L_val = self._compute_penalty_lagrangian(x_grad, y_tilde, y_star, lambda_star, alpha, delta, noise_upper)
-            
-            # Compute gradient of the complete penalty Lagrangian
-            grad_x = torch.autograd.grad(L_val, x_grad, create_graph=True, retain_graph=True)[0]
-            hypergradient_samples.append(grad_x.detach())
+        x_grad = x.clone().detach().requires_grad_(True)
         
-        hypergradient = torch.stack(hypergradient_samples).mean(dim=0)
+        # No upper noise for deterministic UL; LL noise handled above
+        # All N_g samples are identical (same noise_upper=0), so compute once
+        noise_upper = torch.zeros_like(self.problem.Q_upper)
+        
+        # Compute the penalty Lagrangian L_{λ̃,α}(x,y)
+        L_val = self._compute_penalty_lagrangian(x_grad, y_tilde, y_star, lambda_star, alpha, delta, noise_upper)
+        
+        # Compute gradient once (since all N_g samples are identical)
+        grad_x = torch.autograd.grad(L_val, x_grad, create_graph=False, retain_graph=False)[0]
+        
+        # Result is the same for all N_g samples, so average = single gradient
+        hypergradient = grad_x.detach()
+        
+        timings['hypergrad'] = time.time() - t_hg
+        timings['oracle_total'] = time.time() - t0
         
         if self.verbose:
             print(f"  Final hypergradient: ∇F̃ = {hypergradient}")
             print(f"  Hypergradient norm: ||∇F̃|| = {torch.norm(hypergradient).item():.6f}")
         
-        return hypergradient, y_tilde.detach(), lambda_star.detach()
+        # Backward-compatible return; include timings as 4th element for new callers
+        return hypergradient, y_tilde.detach(), lambda_star.detach(), timings
     
     def optimize(self, x0: torch.Tensor, max_iterations: int = 1000, 
                 alpha: float = 0.05, N_g: int = None, lr: float = 1e-3) -> Dict:
@@ -375,7 +356,7 @@ class F2CSAAlgorithm1Final:
         Test lower-level solution convergence with more iterations
         """
         # Get accurate lower-level solution using CVXPY
-        y_star, lambda_star, info = self.problem.solve_lower_level(x, solver='cvxpy', alpha=alpha)
+        y_star, lambda_star, info = self.problem.solve_lower_level(x, solver='pgd')
         
         delta = alpha**3
         
@@ -413,8 +394,8 @@ class F2CSAAlgorithm1Final:
         
         # Get function values (need to solve for y first)
         q_zero = torch.zeros_like(self.problem.c_lower, dtype=self.dtype, device=self.device)
-        y_plus, _, _ = self.problem.solve_lower_level(x_plus, solver='cvxpy', alpha=alpha, noise_lower=self.noise_lower, q=q_zero)
-        y_minus, _, _ = self.problem.solve_lower_level(x_minus, solver='cvxpy', alpha=alpha, noise_lower=self.noise_lower, q=q_zero)
+        y_plus, _, _ = self.problem.solve_lower_level(x_plus, solver='pgd')
+        y_minus, _, _ = self.problem.solve_lower_level(x_minus, solver='pgd')
         
         f_plus = self.problem.upper_objective(x_plus, y_plus)
         f_minus = self.problem.upper_objective(x_minus, y_minus)

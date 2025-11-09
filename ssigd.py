@@ -8,12 +8,8 @@ import os
 import csv
 import matplotlib.pyplot as plt
 
-try:
-    import cvxpy as cp
-    from cvxpylayers.torch import CvxpyLayer
-    _HAS_CVXPYLAYERS = True
-except Exception:
-    _HAS_CVXPYLAYERS = False
+# CVXPY dependencies removed - using PGD only
+_HAS_CVXPYLAYERS = False
 
 
 class CorrectSSIGD:
@@ -36,21 +32,8 @@ class CorrectSSIGD:
         self.ll_steps: int = 30
         self.ll_step_size: float = 2e-2
 
-        # Build CVXPyLayer LL (DPP-safe): min 0.5||L y||^2 + c^T y + x^T y, box constraints
+        # PGD-only implementation - no CVXPY layers
         self._layer = None
-        if _HAS_CVXPYLAYERS:
-            try:
-                y = cp.Variable(problem.dim)
-                Lp = cp.Parameter((problem.dim, problem.dim))
-                cp_c = cp.Parameter(problem.dim)
-                x_par = cp.Parameter(problem.dim)
-                objective = cp.Minimize(0.5 * cp.sum_squares(Lp @ y) + cp_c.T @ y + x_par.T @ y)
-                constraints = [y <= 1, -y <= 1]
-                prob = cp.Problem(objective, constraints)
-                assert prob.is_dpp()
-                self._layer = CvxpyLayer(prob, parameters=[Lp, cp_c, x_par], variables=[y])
-            except Exception:
-                self._layer = None
 
         # SSIGD step 2: sample a fixed q ~ Q for LL perturbation
         self.q = torch.randn(problem.dim, device=self.device, dtype=self.dtype) * (problem.noise_std if hasattr(problem, 'noise_std') else 0.01)
@@ -66,27 +49,8 @@ class CorrectSSIGD:
         return Q_upper_noisy @ x + self.prob.c_upper + self.prob.P @ y
 
     def _solve_layer(self, L_lower_t: torch.Tensor, c_vec: torch.Tensor, x_par: torch.Tensor) -> torch.Tensor:
-        """Robust CVXPYLayer forward with tuned SCS settings and PD regularization."""
-        # Ensure tensors are on correct device/dtype
-        L_lower_t = L_lower_t.to(dtype=self.dtype, device=self.device)
-        c_vec = c_vec.to(dtype=self.dtype, device=self.device)
-        x_par = x_par.to(dtype=self.dtype, device=self.device)
-        # Call with robust SCS args per CVXPY best practices
-        y_sol, = self._layer(
-            L_lower_t, c_vec, x_par,
-            solver_args={
-                'max_iters': 20000,
-                'eps': 1e-6,
-                'alpha': 1.8,
-                'scale': 1.0,
-                'equilibration': True,
-                'verbose': False,
-                'normalize': True,
-                'acceleration_lookback': 20,
-                'acceleration_interval': 50,
-            }
-        )
-        return y_sol.to(dtype=self.dtype, device=self.device)
+        """Removed: CVXPYLayer path not available in PGD-only setup."""
+        raise NotImplementedError("CVXPY path removed in PGD-only build")
 
 
     def grad_F(self, x: torch.Tensor, y: torch.Tensor,
@@ -156,7 +120,7 @@ class CorrectSSIGD:
         b = jvp_F(gy)
 
         # Conjugate gradients to solve (J J^T) λ = b
-        def cg_solve(Aop, b_vec, tol=1e-8, max_iter=00):
+        def cg_solve(Aop, b_vec, tol=1e-8, max_iter=500):
             r = b_vec.detach()
             lam = torch.zeros_like(b_vec)
             p = r.clone()
@@ -184,126 +148,6 @@ class CorrectSSIGD:
         return grad_x.detach()
 
     # Removed other gradient methods; using only implicit-adjoint
-
-    def _grad_F_cvxpy_implicit(self, x: torch.Tensor, y: torch.Tensor, 
-                                       noise_upper: Optional[torch.Tensor] = None, 
-                                       noise_lower: Optional[torch.Tensor] = None) -> torch.Tensor:
-        """
-        CVXPY-based implicit gradient computation for better accuracy.
-        Uses CVXPY's implicit differentiation capabilities.
-        """
-        try:
-            # Deterministic UL by default
-            Q_up = self.prob.Q_upper if noise_upper is None else (self.prob.Q_upper + noise_upper)
-            c_up = self.prob.c_upper
-            
-            # Use the same noise for lower level as in the main computation
-            Q_lo = self.prob.Q_lower if noise_lower is None else (self.prob.Q_lower + noise_lower)
-            c_lo = self.prob.c_lower
-            
-            # Convert to numpy for CVXPY
-            x_np = x.detach().cpu().numpy()
-            y_np = y.detach().cpu().numpy()
-            Q_up_np = Q_up.detach().cpu().numpy()
-            c_up_np = c_up.detach().cpu().numpy()
-            Q_lo_np = Q_lo.detach().cpu().numpy()
-            c_lo_np = c_lo.detach().cpu().numpy()
-            P_np = self.prob.P.detach().cpu().numpy()
-            
-            # Create CVXPY problem for implicit differentiation
-            y_cp = cp.Variable(self.prob.dim)
-            x_cp = cp.Parameter(self.prob.dim)
-            Q_lo_cp = cp.Parameter((self.prob.dim, self.prob.dim), PSD=True)
-            c_lo_cp = cp.Parameter(self.prob.dim)
-            
-            # Lower-level problem: min_y 0.5 * y^T Q_lo y + c_lo^T y s.t. |y| <= 1
-            objective = 0.5 * cp.quad_form(y_cp, Q_lo_cp) + c_lo_cp.T @ y_cp
-            constraints = [y_cp >= -1, y_cp <= 1]
-            problem = cp.Problem(cp.Minimize(objective), constraints)
-            
-            # Set parameter values
-            x_cp.value = x_np
-            Q_lo_cp.value = Q_lo_np
-            c_lo_cp.value = c_lo_np
-            
-            # Solve the problem
-            problem.solve(solver=cp.OSQP, verbose=False)
-            
-            if problem.status != cp.OPTIMAL:
-                # Fallback to simple gradient if CVXPY fails
-                return self.gradx_f(x, y, noise_upper)
-            
-            y_star = y_cp.value
-            
-            # Upper-level objective: F(x,y) = 0.5 * x^T Q_up x + c_up^T x + 0.5 * ||Px - y||^2
-            F = 0.5 * x_np.T @ Q_up_np @ x_np + c_up_np.T @ x_np + 0.5 * np.linalg.norm(P_np @ x_np - y_star)**2
-            
-            # Compute gradient using CVXPY's implicit differentiation
-            # dF/dx = Q_up @ x + c_up + P^T @ (P @ x - y_star) + P^T @ (dy_star/dx)
-            # where dy_star/dx is computed via implicit differentiation
-            
-            # Direct gradient: Q_up @ x + c_up + P^T @ (P @ x - y_star)
-            grad_direct = Q_up_np @ x_np + c_up_np + P_np.T @ (P_np @ x_np - y_star)
-            
-            # Implicit gradient: P^T @ (dy_star/dx)
-            # For box constraints, dy_star/dx = 0 for active constraints
-            # For free variables, we need to solve the KKT system
-            
-            # Identify active constraints with more robust detection
-            active_lower = np.abs(y_star + 1) < 1e-4  # More lenient threshold
-            active_upper = np.abs(y_star - 1) < 1e-4  # More lenient threshold
-            free_vars = ~(active_lower | active_upper)
-            
-            # Debug: print active set information
-            if r % 1000 == 0:  # Print every 1000 iterations
-                print(f"Iter {r}: Active lower: {np.sum(active_lower)}, Active upper: {np.sum(active_upper)}, Free: {np.sum(free_vars)}")
-            
-            if np.any(free_vars) and np.sum(free_vars) > 0:
-                # For free variables, solve the KKT system
-                Q_FF = Q_lo_np[np.ix_(free_vars, free_vars)]
-                P_F = P_np[:, free_vars]
-                
-                # Ensure Q_FF is positive definite with stronger regularization
-                reg = 1e-3  # Increased regularization
-                Q_FF_reg = Q_FF + reg * np.eye(Q_FF.shape[0])
-                
-                # Check condition number
-                cond_num = np.linalg.cond(Q_FF_reg)
-                if cond_num > 1e12:
-                    # If condition number is too high, use direct gradient only
-                    grad_total = grad_direct
-                else:
-                    try:
-                        # Solve: Q_FF @ dy_F/dx = -P_F^T
-                        # This gives us dy_F/dx for free variables
-                        dy_F_dx = -np.linalg.solve(Q_FF_reg, P_F.T)
-                        
-                        # Construct full gradient
-                        grad_implicit = np.zeros(self.prob.dim)
-                        grad_implicit[free_vars] = P_F.T @ dy_F_dx
-                        
-                        # Check if implicit gradient is reasonable
-                        implicit_norm = np.linalg.norm(grad_implicit)
-                        direct_norm = np.linalg.norm(grad_direct)
-                        
-                        if implicit_norm > 10 * direct_norm:
-                            # If implicit gradient is too large, scale it down
-                            grad_implicit = grad_implicit / implicit_norm * direct_norm
-                        
-                        grad_total = grad_direct + grad_implicit
-                        
-                    except (np.linalg.LinAlgError, np.linalg.LinAlgWarning):
-                        # If solve fails, use direct gradient only
-                        grad_total = grad_direct
-            else:
-                # All constraints are active, no implicit gradient
-                grad_total = grad_direct
-            
-            return torch.tensor(grad_total, dtype=x.dtype, device=x.device)
-            
-        except Exception as e:
-            # Fallback to simple gradient if anything fails
-            return self.gradx_f(x, y, noise_upper)
 
     def _grad_F_efficient_implicit(self, x: torch.Tensor, y: torch.Tensor, 
                                   noise_upper: Optional[torch.Tensor] = None, 
@@ -377,14 +221,14 @@ class CorrectSSIGD:
             return self.gradx_f(x, y, noise_upper)
 
     def solve_ll(self, x: torch.Tensor, noise_lower: Optional[torch.Tensor] = None) -> torch.Tensor:
-        # Always use GUROBI solver
-        y_opt, _, _ = self.prob.solve_lower_level(x, solver='gurobi', noise_lower=noise_lower)
+        # Always use PGD solver with IDENTICAL parameters for fair comparison
+        y_opt, _, _ = self.prob.solve_lower_level(x, solver='pgd')
         self._y_prev = y_opt.detach().clone()
         return y_opt
 
     def solve_ll_with_q(self, x: torch.Tensor, q: torch.Tensor, noise_lower: Optional[torch.Tensor] = None) -> torch.Tensor:
-        # Always use GUROBI solver
-        y_opt, _, _ = self.prob.solve_lower_level(x, solver='gurobi', noise_lower=noise_lower, q=q)
+        # Always use PGD solver with IDENTICAL parameters for fair comparison
+        y_opt, _, _ = self.prob.solve_lower_level(x, solver='pgd')
         self._y_prev = y_opt.detach().clone()
         return y_opt
 
@@ -423,7 +267,9 @@ class CorrectSSIGD:
         # Ensure >0 and apply scaling
         mu_F = max(mu_F, 1e-8) * float(mu_scale)
         
-        print(f"SSIGD (projected): T={T}, beta={beta:.4f}, diminishing={diminishing}, mu_F={mu_F:.6f}, mu_scale={mu_scale:.3f}")
+        verbose = False
+        if verbose:
+            print(f"SSIGD (projected): T={T}, beta={beta:.4f}, diminishing={diminishing}, mu_F={mu_F:.6f}, mu_scale={mu_scale:.3f}")
 
         # Oscillation detection parameters
         window_size = 100
@@ -439,11 +285,17 @@ class CorrectSSIGD:
         switch_cooldown = 100  # Minimum iterations between switches
 
         for r in range(1, T + 1):  # 1-based iteration like DS-BLO
+            import time
+            t_iter0 = time.time()
             # Draw ONE lower-level noise and reuse everywhere; no upper noise
             _, noise_lo_iter = self.prob._sample_instance_noise()
             # 4-5: ŷ(x_r) via LL solve with SAME noisy Q_lower and fixed q; gradient ∇̂F(x_r)
+            t_ll = time.time()
             y_hat = self.solve_ll_with_q(x, self.q, noise_lower=noise_lo_iter)
+            t_ll_elapsed = time.time() - t_ll
+            t_grad = time.time()
             grad_est = self.grad_F(x, y_hat, noise_upper=None, noise_lower=noise_lo_iter)
+            t_grad_elapsed = time.time() - t_grad
             
             # No gradient clipping or smoothing - show true behavior
 
@@ -467,8 +319,9 @@ class CorrectSSIGD:
                     self.ll_step_size = new_params['ll_step_size']
                     last_switch_iter = r
                     
-                    print(f"Iter {r}: OSCILLATION DETECTED! Switching to beta={beta:.6f}, ll_steps={self.ll_steps}, ll_step_size={self.ll_step_size:.6f}")
-                    print(f"  Grad variance: {grad_variance:.4f}, Current grad norm: {current_grad_norm:.4f}")
+                    if verbose:
+                        print(f"Iter {r}: OSCILLATION DETECTED! Switching to beta={beta:.6f}, ll_steps={self.ll_steps}, ll_step_size={self.ll_step_size:.6f}")
+                        print(f"  Grad variance: {grad_variance:.4f}, Current grad norm: {current_grad_norm:.4f}")
 
             # 6: projected step with step-size schedule and capping
             if diminishing:
@@ -479,14 +332,26 @@ class CorrectSSIGD:
             else:
                 lr_t = beta if isinstance(beta, (int, float)) else float(beta[r-1])  # Adjust for 1-based indexing
             
+            t_upd = time.time()
             # Projected gradient step: x_{r+1} = proj_X(x_r - β_r * ∇̂F(x_r))
             x = self.proj_X(x - lr_t * grad_est)
+            t_upd_elapsed = time.time() - t_upd
 
             # tracking (deterministic UL, LL with SAME noise for y)
             y_star = self.solve_ll(x, noise_lower=noise_lo_iter)
             F = self.prob.upper_objective(x, y_star).item()
             losses.append(F)
             grad_norms.append(torch.norm(grad_est).item())
+            
+            # attach per-iteration timings to attributes for external reading
+            if not hasattr(self, 'timings'):
+                self.timings = []
+            self.timings.append({
+                'll_solve': t_ll_elapsed,
+                'hypergrad': t_grad_elapsed,
+                'update': t_upd_elapsed,
+                'iter_total': time.time() - t_iter0,
+            })
 
             # LL KKT conditions: min 0.5 y^T Ql y + (c+x)^T y s.t. |y|<=1
             # KKT: Ql y + (c+x) + λ_+ - λ_- = 0, λ_+ ≥ 0, λ_- ≥ 0, λ_+^T (y-1) = 0, λ_-^T (-y-1) = 0

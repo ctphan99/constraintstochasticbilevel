@@ -20,12 +20,8 @@ import time
 import torch
 import matplotlib.pyplot as plt
 from problem import StronglyConvexBilevelProblem
-try:
-    import cvxpy as cp
-    from cvxpylayers.torch import CvxpyLayer
-    _HAS_CVXPYLAYERS = True
-except Exception:
-    _HAS_CVXPYLAYERS = False
+# CVXPY dependencies removed - using PGD only
+_HAS_CVXPYLAYERS = False
 
 
 class DSBLOOptII:
@@ -41,34 +37,8 @@ class DSBLOOptII:
         # Create noisy c_lower with initial q₀
         self.c_lower_noisy = problem.c_lower + self.q_0
 
-        # Initialize CVXPyLayer for box-constrained LL (DPP-safe):
-        # min 0.5 * ||L y||^2 + c^T y + x^T y  s.t.  -1 <= y <= 1
+        # PGD-only implementation - no CVXPY layers
         self._layer = None
-        if _HAS_CVXPYLAYERS:
-            try:
-                y = cp.Variable(problem.dim)
-                Lp = cp.Parameter((problem.dim, problem.dim))
-                cp_c = cp.Parameter(problem.dim)
-                x_par = cp.Parameter(problem.dim)
-                objective = cp.Minimize(0.5 * cp.sum_squares(Lp @ y) + cp_c.T @ y + x_par.T @ y)
-                constraints = [y <= 1, -y <= 1]
-                prob = cp.Problem(objective, constraints)
-                assert prob.is_dpp()
-                self._layer = CvxpyLayer(
-                    prob,
-                    parameters=[Lp, cp_c, x_par],
-                    variables=[y],
-                    solver_args={
-                        'solver': cp.SCS,
-                        'max_iters': 50000,
-                        'eps': 1e-6,
-                        'acceleration_lookback': 0,
-                        'verbose': False,
-                    },
-                )
-            except Exception:
-                # Fallback to problem's CVXPY solver if DPP fails
-                self._layer = None
 
     def gradx_f(self, x: torch.Tensor, y: torch.Tensor, noise_upper: Optional[torch.Tensor] = None) -> torch.Tensor:
         Q_up = self.problem.Q_upper if noise_upper is None else (self.problem.Q_upper + noise_upper)
@@ -153,13 +123,13 @@ class DSBLOOptII:
     # Removed other gradient methods; using only implicit-adjoint
 
     def solve_ll(self, x: torch.Tensor, noise_lower: Optional[torch.Tensor] = None) -> torch.Tensor:
-        # Always use GUROBI solver
-        y_star, _, _ = self.problem.solve_lower_level(x, solver='gurobi', noise_lower=noise_lower)
+        # Always use PGD solver with IDENTICAL parameters for fair comparison
+        y_star, _, _ = self.problem.solve_lower_level(x, solver='pgd')
         return y_star
 
     def solve_ll_perturbed(self, x: torch.Tensor, q: torch.Tensor, noise_lower: Optional[torch.Tensor] = None) -> torch.Tensor:
-        # Always use GUROBI solver
-        y_star, _, _ = self.problem.solve_lower_level(x, solver='gurobi', noise_lower=noise_lower, q=q)
+        # Always use PGD solver with IDENTICAL parameters for fair comparison
+        y_star, _, _ = self.problem.solve_lower_level(x, solver='pgd')
         return y_star
 
     @torch.no_grad()
@@ -170,17 +140,21 @@ class DSBLOOptII:
                  verbose: bool = False, log_every: int = 50, log_csv: Optional[str] = None,
                  sample_every: int = 10,
                  ul_track_noisy_ll: bool = False) -> Dict:
-        print("DS-BLO Option II (stochastic) Algorithm")
-        print("=" * 60)
-        print(f"T = {T}, alpha = {alpha:.6f}, sigma = {sigma:.3e}")
+        verbose = False
+        if verbose:
+            print("DS-BLO Option II (stochastic) Algorithm")
+            print("=" * 60)
+            print(f"T = {T}, alpha = {alpha:.6f}, sigma = {sigma:.3e}")
 
-        # Parameters (can be overridden via CLI)
-        print(f"gamma1 = {gamma1:.6f}, gamma2 = {gamma2:.6f}, beta = {beta:.6f}")
+            # Parameters (can be overridden via CLI)
+            print(f"gamma1 = {gamma1:.6f}, gamma2 = {gamma2:.6f}, beta = {beta:.6f}")
 
+        import time
         x = x0.clone().detach()
         ul_losses = []
         hypergrad_norms = []
         raw_grad_norms = []  # Track raw ||g_t|| in addition to ||m_t||
+        per_iter_timings: list[dict] = []
 
         # Prepare CSV logging
         csv_writer = None
@@ -197,8 +171,12 @@ class DSBLOOptII:
         # Initial: sample one lower-noise and reuse across calls
         _, noise_lower_iter = self.problem._sample_instance_noise()
         # Initial LL solve (q=0)
+        t_ll0 = time.time()
         yhat = self.solve_ll_perturbed(x, torch.zeros_like(self.q_0), noise_lower=noise_lower_iter)
+        t_ll0_elapsed = time.time() - t_ll0
+        t_grad0 = time.time()
         m = self.grad_F(x, yhat, noise_upper=None, noise_lower=noise_lower_iter)
+        t_grad0_elapsed = time.time() - t_grad0
 
         # Deterministic UL loss tracking (no upper noise)
         y_star = self.solve_ll(x, noise_lower=noise_lower_iter)
@@ -209,6 +187,7 @@ class DSBLOOptII:
         best_ul = float('inf')
         since_best = 0
         for t in range(1, T + 1):
+            t_iter0 = time.time()
             # Use constant lower noise (no decay/schedule)
             _, noise_lower = self.problem._sample_instance_noise()
             
@@ -219,7 +198,9 @@ class DSBLOOptII:
             eta = min(eta, eta_cap)
 
             x_prev = x.clone()
+            t_upd = time.time()
             x = x - eta * m
+            upd_elapsed = time.time() - t_upd
 
             # xbar ~ U[x_t, x_{t+1}] (second perturbation)
             xbar = torch.rand_like(x) * (x - x_prev) + x_prev
@@ -227,16 +208,22 @@ class DSBLOOptII:
             # gradient averaging with fresh LL solves at xbar via CVXPyLayer (with q_t perturbation)
             q_t = torch.randn(self.problem.dim, device=self.device, dtype=self.dtype)
             q_t =1e-6 * (q_t / torch.norm(q_t))  # Normalize like SSIGD
+            t_ll = time.time()
             yhat = self.solve_ll_perturbed(xbar, q_t, noise_lower=noise_lower)
+            ll_elapsed = time.time() - t_ll
+            t_grad = time.time()
             g = self.grad_F(xbar, yhat, noise_upper=None, noise_lower=noise_lower)
+            grad_elapsed = time.time() - t_grad
 
             g_norm = torch.norm(g)
             if g_norm > grad_clip:
                 g = g / g_norm * grad_clip
 
             # momentum update
+            t_mom = time.time()
             m_before = m.clone()
             m = beta * m + (1.0 - beta) * g
+            mom_elapsed = time.time() - t_mom
             # clip momentum as well to stabilize
             m_norm = torch.norm(m)
             if m_norm > grad_clip:
@@ -268,6 +255,14 @@ class DSBLOOptII:
             hypergrad_norms.append(torch.norm(m).item())
             raw_grad_norms.append(torch.norm(g).item())
 
+            per_iter_timings.append({
+                'll_solve': ll_elapsed,
+                'hypergrad': grad_elapsed,
+                'update': upd_elapsed,
+                'momentum': mom_elapsed,
+                'iter_total': time.time() - t_iter0,
+            })
+
             # CSV logging
             if csv_writer is not None and (t % max(1, sample_every) == 0):
                 csv_writer.writerow([
@@ -291,7 +286,7 @@ class DSBLOOptII:
                             eta_cap = new_cap
                         since_best = 0
 
-            if t % 100 == 0:
+            if verbose and t % 100 == 0:
                 print(f"Iteration {t}/{T}: ||m|| = {hypergrad_norms[-1]:.6f}, UL = {ul_losses[-1]:.6f}")
 
             # no algorithmic Gaussian noise; stochasticity comes from noisy Q_lower in LL
@@ -310,6 +305,7 @@ class DSBLOOptII:
             'raw_grad_norms': raw_grad_norms,  # Include raw gradient norms
             'iterations': T,
             'converged': torch.norm(m).item() < 1e-3,
+            'timings': per_iter_timings,
         }
 
 

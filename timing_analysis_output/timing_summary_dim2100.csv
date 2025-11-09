@@ -1,0 +1,7 @@
+algo,ll_solve_mean,ll_solve_std,hypergrad_mean,hypergrad_std,penalty_min_mean,penalty_min_std,update_mean,update_std,iter_total_mean,iter_total_std,oracle_total_mean,oracle_total_std,note
+F2CSA_Alg1_oracle,,,,,,,,,,,,,"diagnostic only (first-order, torch SGD)"
+SSIGD_tol1e-06,,,,,,,,,,,,,"implicit-adjoint (Hessian-based, CG tol=1e-06)"
+SSIGD_tol1e-10,,,,,,,,,,,,,"implicit-adjoint (Hessian-based, CG tol=1e-10)"
+DSBLO_tol1e-06,,,,,,,,,,,,,"implicit-adjoint (Hessian-based, CG tol=1e-06)"
+DSBLO_tol1e-10,,,,,,,,,,,,,"implicit-adjoint (Hessian-based, CG tol=1e-10)"
+F2CSA_Ng4,,,,,,,,,,,,,"first-order only (torch SGD, multithreaded)"
