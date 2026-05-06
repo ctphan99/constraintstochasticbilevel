@@ -1,0 +1,32 @@
+# Reproducibility
+
+- Repo commit: `247e1d5764af95b61802e9b5928833c4b56db4ae`
+- Git status captured from the repo root before the benchmark launch; workspace contains pre-existing local modifications and untracked experiment artifacts.
+- Python: `3.12.10`
+- Core packages: `numpy==2.2.6`, `scipy==1.16.2`, `torch==2.8.0`, `cvxpy==1.7.2`, `scs==3.2.8`, `matplotlib==3.10.6`, `pandas==2.3.2`.
+- Hardware: `1` processor, `8` logical processors, `16934494208` bytes physical memory.
+- Smoke baseline output: `logs/run_20260414_013949_C_smoke/metrics.json` and `logs/run_20260414_013949_C_smoke/timings.json`.
+- Official benchmark output root: `logs/run_20260414_014226_C/`.
+- Benchmark commands:
+  - `python long_horizon_f2csa_sweep.py --dim 50 --constraints 10 --T 50000 --seeds 1234 --sample-every 500 --out-dir logs/run_20260414_014226_C/seed_1234_bundle --f2csa-alpha 0.1 --f2csa-D 0.2 --f2csa-eta 5e-4 --f2csa-Ng 4 --f2csa-warm-ll --direction-decay 0.9 --eval-every 500 --selection best_iter`
+  - `python long_horizon_f2csa_sweep.py --dim 50 --constraints 10 --T 50000 --seeds 5678 --sample-every 500 --out-dir logs/run_20260414_014226_C/seed_5678_bundle --f2csa-alpha 0.1 --f2csa-D 0.2 --f2csa-eta 5e-4 --f2csa-Ng 4 --f2csa-warm-ll --direction-decay 0.9 --eval-every 500 --selection best_iter`
+  - `python long_horizon_f2csa_sweep.py --dim 50 --constraints 10 --T 50000 --seeds 9012 --sample-every 500 --out-dir logs/run_20260414_014226_C/seed_9012_bundle --f2csa-alpha 0.1 --f2csa-D 0.2 --f2csa-eta 5e-4 --f2csa-Ng 4 --f2csa-warm-ll --direction-decay 0.9 --eval-every 500 --selection best_iter`
+- Completed aggregate benchmark output: `logs/run_20260414_014226_C/metrics.json` with timings in `logs/run_20260414_014226_C/timings.json` and combined curves in `logs/run_20260414_014226_C/curves.csv`.
+- Verified result: mean_loss_across_seeds `2.805976567969185`, worst_seed_loss_across_seeds `3.3307561275112567`, total runtime `5011.515208005905` seconds, no_nans `True`.
+- Iteration 2 smoke output: `logs/run_20260414_061500_B_smoke/metrics.json`.
+- Iteration 2 official benchmark output root: `logs/run_20260414_061700_B/`.
+- Iteration 2 benchmark commands:
+  - `python long_horizon_f2csa_sweep.py --dim 50 --constraints 10 --T 200 --seeds 1234 --sample-every 20 --out-dir logs/run_20260414_061500_B_smoke --f2csa-alpha 0.1 --f2csa-D 0.2 --f2csa-eta 5e-4 --f2csa-Ng 4 --f2csa-warm-ll --direction-decay 0.9 --eval-every 20 --selection best_grad_iter`
+  - `python long_horizon_f2csa_sweep.py --dim 50 --constraints 10 --T 50000 --seeds 1234 --sample-every 500 --out-dir logs/run_20260414_061700_B/seed_1234_bundle --f2csa-alpha 0.1 --f2csa-D 0.2 --f2csa-eta 5e-4 --f2csa-Ng 4 --f2csa-warm-ll --direction-decay 0.9 --eval-every 500 --selection best_grad_iter`
+  - `python long_horizon_f2csa_sweep.py --dim 50 --constraints 10 --T 50000 --seeds 5678 --sample-every 500 --out-dir logs/run_20260414_061700_B/seed_5678_bundle --f2csa-alpha 0.1 --f2csa-D 0.2 --f2csa-eta 5e-4 --f2csa-Ng 4 --f2csa-warm-ll --direction-decay 0.9 --eval-every 500 --selection best_grad_iter`
+  - `python long_horizon_f2csa_sweep.py --dim 50 --constraints 10 --T 50000 --seeds 9012 --sample-every 500 --out-dir logs/run_20260414_061700_B/seed_9012_bundle --f2csa-alpha 0.1 --f2csa-D 0.2 --f2csa-eta 5e-4 --f2csa-Ng 4 --f2csa-warm-ll --direction-decay 0.9 --eval-every 500 --selection best_grad_iter`
+- Iteration 2 aggregate outputs: `logs/run_20260414_061700_B/metrics.json`, `logs/run_20260414_061700_B/timings.json`, `logs/run_20260414_061700_B/curves.csv`, and `logs/run_20260414_061700_B/per_seed_summary.csv`.
+- Iteration 2 verified result: mean_loss_across_seeds `1.1829184794625986`, worst_seed_loss_across_seeds `1.7004177136939393`, mean_best_observed_grad_norm `0.2706703548208571`, worst_best_observed_grad_norm `0.3380227422402237`, total runtime `5562.997206687927` seconds, no_nans `True`.
+- Iteration 3 smoke output (single-factor `N_g=8`): `logs/run_20260414_Exp3_Ng8_smoke/metrics.json` with mean_loss_across_seeds `8.781615393143714`.
+- Iteration 3 official benchmark output root: `logs/run_20260414_Exp3_Ng8/`.
+- Iteration 3 benchmark commands:
+  - `python long_horizon_f2csa_sweep.py --dim 50 --constraints 10 --T 50000 --seeds 1234 --sample-every 500 --out-dir logs/run_20260414_Exp3_Ng8/seed_1234_bundle --f2csa-alpha 0.1 --f2csa-D 0.2 --f2csa-eta 5e-4 --f2csa-Ng 8 --f2csa-warm-ll --direction-decay 0.9 --eval-every 500 --selection best_grad_iter`
+  - `python long_horizon_f2csa_sweep.py --dim 50 --constraints 10 --T 50000 --seeds 5678 --sample-every 500 --out-dir logs/run_20260414_Exp3_Ng8/seed_5678_bundle --f2csa-alpha 0.1 --f2csa-D 0.2 --f2csa-eta 5e-4 --f2csa-Ng 8 --f2csa-warm-ll --direction-decay 0.9 --eval-every 500 --selection best_grad_iter`
+  - `python long_horizon_f2csa_sweep.py --dim 50 --constraints 10 --T 50000 --seeds 9012 --sample-every 500 --out-dir logs/run_20260414_Exp3_Ng8/seed_9012_bundle --f2csa-alpha 0.1 --f2csa-D 0.2 --f2csa-eta 5e-4 --f2csa-Ng 8 --f2csa-warm-ll --direction-decay 0.9 --eval-every 500 --selection best_grad_iter`
+- Iteration 3 aggregate outputs: `logs/run_20260414_Exp3_Ng8/metrics.json`, `timings.json`, `summary.json`, `per_seed_summary.csv`, and `curves.csv`.
+- Iteration 3 verified result: mean_loss_across_seeds `1.2748844301652784`, worst_seed_loss_across_seeds `1.6440306894083523`, mean_best_observed_grad_norm `0.2747411627008898`, worst_best_observed_grad_norm `0.3394914485359344`, total runtime `6770.702353000641` seconds, no_nans `True`.

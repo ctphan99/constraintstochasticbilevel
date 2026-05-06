@@ -25,7 +25,21 @@ _HAS_CVXPYLAYERS = False
 
 
 class DSBLOOptII:
+    """DS-BLO Option II baseline used in the paper comparison.
+
+    The class implements the doubly stochastic implicit-gradient update on the
+    same synthetic lower-level QP family used by F2CSA and SSIGD.
+    """
+
     def __init__(self, problem: StronglyConvexBilevelProblem, device: str = 'cpu', dtype=torch.float64):
+        """Store the problem instance and initialize the fixed LL perturbation.
+
+        Args:
+            problem: Shared synthetic problem instance used in the timing
+                comparison.
+            device: Torch device used for baseline tensors.
+            dtype: Floating-point dtype used by the experiment.
+        """
         self.problem = problem
         self.device = device
         self.dtype = dtype
@@ -41,20 +55,38 @@ class DSBLOOptII:
         self._layer = None
 
     def gradx_f(self, x: torch.Tensor, y: torch.Tensor, noise_upper: Optional[torch.Tensor] = None) -> torch.Tensor:
+        """Return the direct upper-level gradient with respect to x.
+
+        Args:
+            x: Upper-level point.
+            y: Lower-level solution or approximation.
+            noise_upper: Optional perturbation for the upper quadratic.
+
+        Returns:
+            Gradient vector of ``f(x, y)`` with respect to ``x``.
+        """
         Q_up = self.problem.Q_upper if noise_upper is None else (self.problem.Q_upper + noise_upper)
         return Q_up @ x + self.problem.c_upper + self.problem.P @ y
 
     def grad_F(self, x: torch.Tensor, y: torch.Tensor,
                noise_upper: Optional[torch.Tensor] = None, noise_lower: Optional[torch.Tensor] = None) -> torch.Tensor:
-        """
-        Exact implicit-adjoint hypergradient using residual F(y,x)=y-clip(y-∇_y g(x,y),[-1,1]).
-        Uses autograd VJP/JVP and CG on normal equations.
+        """Return the DS-BLO implicit-gradient estimate at the supplied point.
+
+        Args:
+            x: Upper-level point.
+            y: Lower-level solution or approximation.
+            noise_upper: Optional perturbation for the upper quadratic.
+            noise_lower: Optional perturbation for the lower quadratic.
+
+        Returns:
+            Hypergradient estimate used by the DS-BLO momentum update.
         """
         return self._grad_F_implicit_exact(x, y, noise_upper=noise_upper, noise_lower=noise_lower)
 
     def _grad_F_implicit_exact(self, x: torch.Tensor, y_star: torch.Tensor,
                                 noise_upper: Optional[torch.Tensor] = None,
                                 noise_lower: Optional[torch.Tensor] = None) -> torch.Tensor:
+        """Compute an implicit-adjoint hypergradient for the box LL solution."""
         device, dtype = self.device, self.dtype
         with torch.enable_grad():
             Q_lo = self.problem.Q_lower if noise_lower is None else (self.problem.Q_lower + noise_lower)
@@ -123,11 +155,13 @@ class DSBLOOptII:
     # Removed other gradient methods; using only implicit-adjoint
 
     def solve_ll(self, x: torch.Tensor, noise_lower: Optional[torch.Tensor] = None) -> torch.Tensor:
+        """Solve the unperturbed lower-level problem with the shared PGD path."""
         # Always use PGD solver with IDENTICAL parameters for fair comparison
         y_star, _, _ = self.problem.solve_lower_level(x, solver='pgd')
         return y_star
 
     def solve_ll_perturbed(self, x: torch.Tensor, q: torch.Tensor, noise_lower: Optional[torch.Tensor] = None) -> torch.Tensor:
+        """Solve the lower-level problem at a DS-BLO perturbed point."""
         # Always use PGD solver with IDENTICAL parameters for fair comparison
         y_star, _, _ = self.problem.solve_lower_level(x, solver='pgd')
         return y_star
@@ -140,6 +174,32 @@ class DSBLOOptII:
                  verbose: bool = False, log_every: int = 50, log_csv: Optional[str] = None,
                  sample_every: int = 10,
                  ul_track_noisy_ll: bool = False) -> Dict:
+        """Run the DS-BLO stochastic outer loop and collect loss trajectories.
+
+        Args:
+            x0: Initial upper-level point.
+            T: Number of outer iterations.
+            alpha: Baseline accuracy or perturbation parameter retained for the
+                DS-BLO call signature.
+            sigma: Stochastic perturbation scale.
+            grad_clip: Maximum norm for raw and momentum gradients.
+            eta_cap: Upper bound on the adaptive step size.
+            gamma1: Adaptive step-size coefficient on the gradient norm.
+            gamma2: Adaptive step-size offset.
+            beta: Momentum coefficient.
+            adapt_eta: Whether to shrink ``eta_cap`` after stalled progress.
+            adapt_patience: Iterations without improvement before adaptation.
+            adapt_factor: Multiplicative shrink factor for ``eta_cap``.
+            verbose: Whether to print progress diagnostics.
+            log_every: Verbose logging interval.
+            log_csv: Optional path for per-iteration metrics.
+            sample_every: CSV logging interval.
+            ul_track_noisy_ll: Legacy tracking flag retained for compatibility.
+
+        Returns:
+            Dictionary with final iterate, final gradient, loss trajectory,
+            hypergradient norms, raw-gradient norms, and timing components.
+        """
         verbose = False
         if verbose:
             print("DS-BLO Option II (stochastic) Algorithm")
@@ -310,6 +370,7 @@ class DSBLOOptII:
 
 
 def main():
+    """Run a standalone DS-BLO smoke experiment from the command line."""
     parser = argparse.ArgumentParser(description='DS-BLO Option II (stochastic) test')
     parser.add_argument('--T', type=int, default=500)
     parser.add_argument('--alpha', type=float, default=0.6)

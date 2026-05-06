@@ -24,6 +24,7 @@ class ResNet18(nn.Module):
     """ResNet-18 for CIFAR-10/100 (-compliant)"""
     
     def __init__(self, num_classes=10):
+        """Create a CIFAR-sized ResNet-18 classifier."""
         super().__init__()
         # CIFAR-10 adapted ResNet-18 (no initial max pooling)
         self.conv1 = nn.Conv2d(3, 64, kernel_size=3, stride=1, padding=1, bias=False)
@@ -41,6 +42,7 @@ class ResNet18(nn.Module):
         self._initialize_weights()
     
     def _make_layer(self, in_channels, out_channels, blocks, stride):
+        """Build one residual stage with the requested number of blocks."""
         layers = []
         layers.append(BasicBlock(in_channels, out_channels, stride))
         for _ in range(1, blocks):
@@ -48,6 +50,7 @@ class ResNet18(nn.Module):
         return nn.Sequential(*layers)
     
     def _initialize_weights(self):
+        """Initialize convolution and batch-normalization layers."""
         for m in self.modules():
             if isinstance(m, nn.Conv2d):
                 nn.init.kaiming_normal_(m.weight, mode='fan_out', nonlinearity='relu')
@@ -56,6 +59,7 @@ class ResNet18(nn.Module):
                 nn.init.constant_(m.bias, 0)
     
     def forward(self, x):
+        """Compute logits for a batch of CIFAR images."""
         x = F.relu(self.bn1(self.conv1(x)))
         x = self.layer1(x)
         x = self.layer2(x)
@@ -67,7 +71,10 @@ class ResNet18(nn.Module):
 
 
 class BasicBlock(nn.Module):
+    """Two-convolution residual block used by the CIFAR ResNet-18 model."""
+
     def __init__(self, in_channels, out_channels, stride=1):
+        """Create a residual block, including projection when dimensions change."""
         super().__init__()
         self.conv1 = nn.Conv2d(in_channels, out_channels, 3, stride=stride, padding=1, bias=False)
         self.bn1 = nn.BatchNorm2d(out_channels)
@@ -82,6 +89,7 @@ class BasicBlock(nn.Module):
             )
     
     def forward(self, x):
+        """Apply the residual block and return the activated output."""
         out = F.relu(self.bn1(self.conv1(x)))
         out = self.bn2(self.conv2(out))
         out += self.shortcut(x)
@@ -92,6 +100,7 @@ class F2CSATrainer:
     """F2CSA (First-order Constrained Stochastic Approximation) Trainer """
 
     def __init__(self, dataset='cifar10', epsilon=8/255, alpha=0.3, device='cuda'):
+        """Configure the exploratory CIFAR adversarial-training experiment."""
         self.dataset = dataset
         self.epsilon = epsilon
         self.alpha = alpha

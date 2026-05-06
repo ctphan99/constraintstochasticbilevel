@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
-"""
-Natural Bilevel Optimization Problem without Artificial Conditions
-Uses constraint form: h(x,y) = Ax + By - b ≤ 0
+"""Synthetic linearly constrained bilevel problem used by the paper code release.
+
+The benchmark instantiates the lower-level linear-constraint class with box
+constraints ``-1 <= y <= 1`` and strongly convex quadratic objectives. This
+specialization supports the F2CSA, SSIGD, and DS-BLO convergence and timing
+experiments without changing the algorithms' shared problem interface.
 """
 
 import torch
@@ -12,6 +15,7 @@ import warnings
 # Defer CVXPY imports to avoid loading _cvxcore unless actually needed
 _HAS_CVXPY = False
 def _ensure_cvxpy():
+    """Lazily detect whether CVXPY is importable for small-dimension solves."""
     global _HAS_CVXPY
     if not _HAS_CVXPY:
         try:
@@ -22,24 +26,28 @@ def _ensure_cvxpy():
     return _HAS_CVXPY
 
 class StronglyConvexBilevelProblem:
+    """Synthetic strongly convex bilevel problem with linear box constraints.
+
+    The lower-level feasible region is ``[-1, 1]^dim`` represented as
+    ``[y - 1, -y - 1] <= 0``. The object provides the shared objective,
+    constraint, gradient, and lower-level solve interface used by F2CSA, SSIGD,
+    and DS-BLO.
     """
-    Natural bilevel optimization problem with constraints h(x,y) = Ax + By - b ≤ 0
-    
-    Upper level: min_x f(x, y*(x)) where y*(x) solves:
-    Lower level: min_y g(x,y) subject to h(x,y) = Ax + By - b ≤ 0
-    """
-    
+
     def __init__(self, dim: int = 10, num_constraints: int = 5, noise_std: float = 0.01, 
                  strong_convex: bool = True, device: str = 'cpu'):
         """
-        Initialize natural bilevel problem
+        Initialize the synthetic bilevel problem.
         
         Args:
-            dim: Problem dimension
-            num_constraints: Number of inequality constraints
-            noise_std: Standard deviation for instance noise
-            strong_convex: Whether to ensure strong convexity
-            device: Device for tensors
+            dim: Upper- and lower-level dimension.
+            num_constraints: Legacy compatibility argument. The active
+                benchmark overwrites this to ``2 * dim`` because the feasible
+                region is a box.
+            noise_std: Standard deviation for stochastic matrix perturbations.
+            strong_convex: Whether to shift generated quadratic matrices to be
+                positive definite.
+            device: Torch device for generated tensors.
         """
         self.dim = dim
         self.num_constraints = num_constraints
@@ -57,7 +65,7 @@ class StronglyConvexBilevelProblem:
         self._last_L_lower = None
         
     def _generate_problem_parameters(self):
-        """Generate natural problem parameters without artificial conditions"""
+        """Generate quadratic objectives and the box-constraint metadata."""
         
         # Upper-level objective: f(x,y) = 0.5 * x^T Q_upper x + c_upper^T x + 0.5 * y^T P y + x^T P y
         param_scale = 1.0
@@ -88,7 +96,9 @@ class StronglyConvexBilevelProblem:
         
         self.c_lower = torch.randn(self.dim, device=self.device, dtype=self.dtype) * param_scale
         
-        # Box constraints: |y_i| ≤ 1 for all i (y ≤ 1 and -y ≤ 1)
+        # The released synthetic family uses box constraints, so the effective
+        # LL inequality count is fixed at 2 * dim regardless of the legacy
+        # num_constraints argument threaded through older scripts.
         self.num_constraints = 2 * self.dim
         
         # Print problem information
@@ -110,7 +120,12 @@ class StronglyConvexBilevelProblem:
         print(f"Lower level strong convexity: lambda_min={lower_eigenvals.min():.3f}, lambda_max={lower_eigenvals.max():.3f}")                                  
 
     def _sample_instance_noise(self) -> Tuple[torch.Tensor, torch.Tensor]:
-        """Sample independent instance noise for Q matrices"""
+        """Sample symmetric stochastic perturbations for upper and lower Q matrices.
+
+        Returns:
+            A pair ``(noise_upper, noise_lower)`` with the same shape as the
+            corresponding quadratic matrices.
+        """
         noise_upper = torch.randn(self.dim, self.dim, device=self.device, dtype=self.dtype) * self.noise_std
         noise_lower = torch.randn(self.dim, self.dim, device=self.device, dtype=self.dtype) * self.noise_std
         
@@ -122,14 +137,25 @@ class StronglyConvexBilevelProblem:
     
     def _get_cvxpy_layer(self, noise_lower: Optional[torch.Tensor] = None):
         """
-        Get or create cached CvxpyLayer for fast solving.
-        Recreates layer only when noise_lower changes.
+        Return the optional cached CVXPY layer.
+
+        The current PGD/CVXPY implementation does not use CVXPYLayer, so this
+        function returns ``None`` while preserving the older call contract.
         """
         return None
     
     def upper_objective(self, x: torch.Tensor, y: torch.Tensor, 
                        noise_upper: Optional[torch.Tensor] = None) -> torch.Tensor:
-        """Upper-level objective: f(x,y) = 0.5 * x^T Q_upper x + c_upper^T x + 0.5 * y^T P y + x^T P y"""
+        """Evaluate the synthetic upper-level objective ``f(x, y)``.
+
+        Args:
+            x: Upper-level variable.
+            y: Lower-level variable.
+            noise_upper: Optional stochastic perturbation added to ``Q_upper``.
+
+        Returns:
+            Scalar torch tensor for the upper-level objective value.
+        """
         if noise_upper is None:
             noise_upper = torch.zeros_like(self.Q_upper)
         
@@ -148,7 +174,16 @@ class StronglyConvexBilevelProblem:
     
     def lower_objective(self, x: torch.Tensor, y: torch.Tensor, 
                        noise_lower: Optional[torch.Tensor] = None) -> torch.Tensor:
-        """Lower-level objective: g(x,y) = 0.5 * y^T Q_lower y + c_lower^T y + coupling term"""
+        """Evaluate the synthetic strongly convex lower-level objective.
+
+        Args:
+            x: Upper-level variable.
+            y: Lower-level variable.
+            noise_lower: Optional stochastic perturbation added to ``Q_lower``.
+
+        Returns:
+            Scalar torch tensor for the lower-level objective value.
+        """
         if noise_lower is None:
             noise_lower = torch.zeros_like(self.Q_lower)
         
@@ -170,7 +205,16 @@ class StronglyConvexBilevelProblem:
         return g
 
     def constraints(self, x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
-        """Box constraints: y ≤ 1 and -y ≤ 1"""
+        """Return the lower-level box-constraint residual vector.
+
+        Args:
+            x: Upper-level variable, accepted for interface compatibility.
+            y: Lower-level variable.
+
+        Returns:
+            Concatenated residuals ``[y - 1, -y - 1]`` whose nonpositive values
+            indicate feasibility.
+        """
         # Ensure tensors are on same device and dtype
         x = x.to(device=self.device, dtype=self.dtype)
         y = y.to(device=self.device, dtype=self.dtype)
@@ -178,13 +222,13 @@ class StronglyConvexBilevelProblem:
         return torch.cat([y - 1.0, -y - 1.0], dim=0)
     
     def constraint_violations(self, x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
-        """Get constraint violations: max(0, h(x,y))"""
+        """Return nonnegative lower-level constraint violations."""
         h = self.constraints(x, y)
         return torch.clamp(h, min=0)
     
     def gradx_f(self, x: torch.Tensor, y: torch.Tensor, 
                 noise_upper: Optional[torch.Tensor] = None) -> torch.Tensor:
-        """Gradient of upper-level objective w.r.t. x: ∇_x f(x,y)"""
+        """Return the gradient of the upper-level objective with respect to x."""
         if noise_upper is None:
             noise_upper = torch.zeros_like(self.Q_upper)
         
@@ -197,7 +241,7 @@ class StronglyConvexBilevelProblem:
         return grad_f
     
     def grady_f(self, x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
-        """Gradient of upper-level objective w.r.t. y: ∇_y f(x,y)"""
+        """Return the gradient of the upper-level objective with respect to y."""
         # Ensure tensors are on same device and dtype
         x = x.to(device=self.device, dtype=self.dtype)
         y = y.to(device=self.device, dtype=self.dtype)
@@ -207,6 +251,11 @@ class StronglyConvexBilevelProblem:
     
     def project_X(self, x: torch.Tensor) -> torch.Tensor:
         """
+        Project the upper-level variable onto the feasible set ``X``.
+
+        The paper experiments use an unconstrained upper-level variable, so this
+        is the identity projection after dtype/device normalization.
+
         Projection of UL variable onto feasible set X. For current setup, X is unconstrained,
         so this is identity. Override if UL constraints are added.
         """
@@ -216,22 +265,21 @@ class StronglyConvexBilevelProblem:
                          max_iter: int = 10000, tol: float = 1e-8, alpha: float = 0.1,
                          noise_lower: Optional[torch.Tensor] = None,
                          q: Optional[torch.Tensor] = None) -> Tuple[torch.Tensor, torch.Tensor, Dict]:
-        """
-        Solve lower-level problem using GUROBI solver only.
-        
+        """Solve the lower-level box QP with CVXPY or PGD, depending on size.
+
         Args:
-            x: Upper-level variable
-            solver: Always 'gurobi' (other options removed)
-            max_iter: Maximum iterations (ignored for GUROBI)
-            tol: Convergence tolerance (ignored for GUROBI)
-            alpha: Accuracy parameter (ignored for GUROBI)
-            noise_lower: Lower-level noise
-            q: Perturbation vector
-            
+            x: Upper-level variable.
+            solver: Legacy selector retained for compatibility with older
+                scripts; the implementation chooses the available backend.
+            max_iter: Legacy iteration cap for older PGD call sites.
+            tol: Legacy tolerance for older PGD call sites.
+            alpha: Accuracy parameter passed through to the CVXPY path.
+            noise_lower: Optional stochastic perturbation for the LL quadratic.
+            q: Optional perturbation vector used by SSIGD/DS-BLO protocols.
+
         Returns:
-            y_opt: Optimal solution
-            lambda_opt: Lagrange multipliers
-            info: Solution information
+            A tuple ``(y_opt, lambda_opt, info)`` containing the approximate LL
+            solution, recovered box multipliers, and backend metadata.
         """
         # Dimension-aware strategy:
         # - dim >= 1000: use pure PyTorch PGD to avoid CVXPY/cvxcore crashes
@@ -242,6 +290,19 @@ class StronglyConvexBilevelProblem:
 
     def _solve_pgd_box(self, x: torch.Tensor, noise_lower: Optional[torch.Tensor], q: Optional[torch.Tensor]) -> Tuple[torch.Tensor, torch.Tensor, Dict]:
         """
+        Solve the lower-level box QP using pure PyTorch projected gradients.
+
+        Args:
+            x: Upper-level point.
+            noise_lower: Optional perturbation for ``Q_lower``. If omitted, a
+                fresh perturbation is sampled.
+            q: Optional linear-term perturbation used by the baselines.
+
+        Returns:
+            Approximate primal solution, zero placeholder multipliers, and
+            solver metadata. This path is used for large dimensions where CVXPY
+            overhead or native solver failures are undesirable.
+
         Pure PyTorch projected gradient descent for LL QP:
           min_y 0.5 y^T Q y + (c + x + q)^T y  s.t. |y| <= 1
         Returns approximate y and zero duals. Robust for very large dims.
@@ -294,6 +355,18 @@ class StronglyConvexBilevelProblem:
     def _solve_cvxpy(self, x: torch.Tensor, alpha: float, noise_lower: Optional[torch.Tensor] = None,
                      q: Optional[torch.Tensor] = None, hiacc: bool = True) -> Tuple[torch.Tensor, torch.Tensor, Dict]:
         """
+        Solve the lower-level box QP with CVXPY for small dimensions.
+
+        Args:
+            x: Upper-level point.
+            alpha: Accuracy scale retained for historical call sites.
+            noise_lower: Optional perturbation for ``Q_lower``.
+            q: Optional linear-term perturbation used by SSIGD/DS-BLO.
+            hiacc: Whether to prefer the high-accuracy solve settings.
+
+        Returns:
+            Primal solution, recovered box multipliers, and solver metadata.
+
         Solve using CVXPY with GUROBI solver only - centralized for all algorithms
         Uses cached CvxpyLayer when possible for better performance
         """

@@ -1,3 +1,11 @@
+"""SSIGD timing baseline for the paper's synthetic scaling experiments.
+
+This copy is used by the scripts under ``time/`` so scaling runs can execute
+from that directory. It mirrors the main SSIGD baseline: solve the same
+linearly constrained lower-level problem and use an implicit-gradient outer
+update for comparison with F2CSA and DS-BLO.
+"""
+
 import torch
 import numpy as np
 from problem import StronglyConvexBilevelProblem
@@ -13,13 +21,20 @@ _HAS_CVXPYLAYERS = False
 
 
 class CorrectSSIGD:
-    """
-    SSIGD aligned to DS-BLO structure: use CVXPy-based LL solve with noisy Q_lower
-    and direct upper gradient ∇x f(x, y*(x)); update via projected step:
-    x_{r+1} = proj_X(x_r - beta_r * ∇̂F(x_r)).
+    """Smoothed implicit-gradient baseline for linearly constrained bilevel QPs.
+
+    The class follows the SSIGD-style outer loop used in the paper comparison:
+    solve the lower-level problem, estimate the upper hypergradient by implicit
+    differentiation, and apply a projected stochastic outer update.
     """
 
     def __init__(self, problem: StronglyConvexBilevelProblem):
+        """Bind a synthetic bilevel problem and initialize baseline state.
+
+        Args:
+            problem: Shared synthetic problem instance used for the timing
+                comparison against F2CSA and DS-BLO.
+        """
         self.prob = problem
         self.device = problem.device
         self.dtype = problem.dtype
@@ -40,6 +55,16 @@ class CorrectSSIGD:
 
     # Direct UL gradient
     def gradx_f(self, x: torch.Tensor, y: torch.Tensor, noise_upper: Optional[torch.Tensor] = None) -> torch.Tensor:
+        """Return the direct upper-level gradient with respect to x.
+
+        Args:
+            x: Upper-level point.
+            y: Lower-level solution or approximation at ``x``.
+            noise_upper: Optional perturbation for the upper quadratic.
+
+        Returns:
+            Gradient vector of ``f(x, y)`` with respect to ``x``.
+        """
         # Deterministic UL by default (no noise)
         if noise_upper is None:
             noise_up = torch.zeros_like(self.prob.Q_upper)
@@ -55,9 +80,16 @@ class CorrectSSIGD:
 
     def grad_F(self, x: torch.Tensor, y: torch.Tensor,
                noise_upper: Optional[torch.Tensor] = None, noise_lower: Optional[torch.Tensor] = None) -> torch.Tensor:
-        """
-        Exact implicit-adjoint hypergradient using residual F(y,x)=y-Proj_{[-1,1]}(y-∇_y g(x,y)).
-        Uses autograd VJPs/JVPs and CG on normal equations to avoid forming Jacobians.
+        """Return the SSIGD implicit-gradient estimate at the supplied point.
+
+        Args:
+            x: Upper-level point.
+            y: Lower-level solution or approximation.
+            noise_upper: Optional upper-level quadratic perturbation.
+            noise_lower: Optional lower-level quadratic perturbation.
+
+        Returns:
+            Hypergradient estimate used by the SSIGD outer update.
         """
         return self._grad_F_implicit_exact(x, y, noise_upper=noise_upper, noise_lower=noise_lower)
 
@@ -66,11 +98,7 @@ class CorrectSSIGD:
     def _grad_F_implicit_exact(self, x: torch.Tensor, y_star: torch.Tensor,
                                 noise_upper: Optional[torch.Tensor] = None,
                                 noise_lower: Optional[torch.Tensor] = None) -> torch.Tensor:
-        """
-        Hypergradient via implicit differentiation of the optimality residual:
-          F(y,x) = y - clamp(y - (Q_lower y + c_lower + x), -1, 1) = 0 at optimum.
-        Solve (∂F/∂y)^T λ = ∇_y f_e, then ∇_x F = ∇_x f_e - (∂F/∂x)^T λ.
-        """
+        """Compute the hypergradient from the box-projected optimality residual."""
         device, dtype = self.device, self.dtype
 
         # Freeze/noise handling consistent with the iteration
@@ -221,18 +249,21 @@ class CorrectSSIGD:
             return self.gradx_f(x, y, noise_upper)
 
     def solve_ll(self, x: torch.Tensor, noise_lower: Optional[torch.Tensor] = None) -> torch.Tensor:
+        """Solve the lower-level box-constrained QP and cache the solution."""
         # Always use PGD solver with IDENTICAL parameters for fair comparison
         y_opt, _, _ = self.prob.solve_lower_level(x, solver='pgd')
         self._y_prev = y_opt.detach().clone()
         return y_opt
 
     def solve_ll_with_q(self, x: torch.Tensor, q: torch.Tensor, noise_lower: Optional[torch.Tensor] = None) -> torch.Tensor:
+        """Solve the lower-level problem with the SSIGD perturbation argument."""
         # Always use PGD solver with IDENTICAL parameters for fair comparison
         y_opt, _, _ = self.prob.solve_lower_level(x, solver='pgd')
         self._y_prev = y_opt.detach().clone()
         return y_opt
 
     def proj_X(self, x: torch.Tensor) -> torch.Tensor:
+        """Project the upper-level variable onto X when the problem provides it."""
         # If problem defines a projection, use it; otherwise identity
         if hasattr(self.prob, 'project_X') and callable(getattr(self.prob, 'project_X')):
             return self.prob.project_X(x)
@@ -241,6 +272,26 @@ class CorrectSSIGD:
     def solve(self, T=1000, beta=0.01, x0=None, diminishing: bool = True, mu_F: float = None,
               log_csv: Optional[str] = None, sample_every: int = 10, mu_scale: float = 1.0,
               oscillation_detection: bool = True, auto_switch: bool = True):
+        """Run the SSIGD baseline and return the final iterate and trajectories.
+
+        Args:
+            T: Number of outer iterations.
+            beta: Base step-size parameter.
+            x0: Optional initial upper-level point.
+            diminishing: Whether to use the diminishing SSIGD step schedule.
+            mu_F: Optional strong-convexity estimate for the step schedule.
+            log_csv: Optional path for per-iteration metrics.
+            sample_every: CSV logging interval.
+            mu_scale: Multiplier applied to the estimated ``mu_F``.
+            oscillation_detection: Legacy stability flag retained for protocol
+                compatibility.
+            auto_switch: Legacy stability flag retained for protocol
+                compatibility.
+
+        Returns:
+            Tuple ``(x, losses, grad_norms)`` containing the final upper-level
+            point and tracked diagnostics.
+        """
         x = (x0.detach().to(device=self.device, dtype=self.dtype).clone()
              if x0 is not None else
              torch.randn(self.prob.dim, device=self.device, dtype=self.dtype) * 0.1)

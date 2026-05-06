@@ -1,14 +1,11 @@
 #!/usr/bin/env python3
-"""
-Final Corrected F2CSA Algorithm 1 Implementation
-Following F2CSA_corrected.tex exactly with modified penalty parameters:
-α₁ = α⁻¹, α₂ = α⁻² (instead of α₁ = α⁻², α₂ = α⁻⁴)
+"""F2CSA stochastic penalty hypergradient oracle for the paper code release.
 
-This implementation ensures:
-1. δ-accuracy < 0.1 (δ = α³)
-2. Proper loss convergence
-3. Accurate y(x) computation using CVXPY solver
-4. Correct hypergradient computation following Algorithm 1
+Algorithm 1 constructs the fully first-order hypergradient estimator used by
+the clipped outer method. It solves the lower-level problem, builds the
+penalty Lagrangian with ``alpha_1 = alpha^-2`` and
+``alpha_2 = alpha^-4``, minimizes that penalty in ``y``, and differentiates it
+with respect to ``x``.
 """
 
 import torch
@@ -22,13 +19,23 @@ import warnings
 warnings.filterwarnings('ignore')
 
 class F2CSAAlgorithm1Final:
+    """F2CSA penalty-oracle implementation for the synthetic experiments.
+
+    The object owns the lower-level solve, penalty-Lagrangian construction, and
+    hypergradient extraction used by the outer F2CSA driver. It is intentionally
+    written as an experiment component: the tensors and solver choices match the
+    released synthetic benchmark rather than a general bilevel API.
     """
-    Final Corrected F2CSA Algorithm 1 with modified penalty parameters
-    α₁ = α⁻¹, α₂ = α⁻² for improved computational efficiency
-    Following F2CSA_corrected.tex exactly
-    """
-    
+
     def __init__(self, problem: StronglyConvexBilevelProblem, device: str = 'cpu', dtype=torch.float64, verbose: bool = False):
+        """Attach a problem instance and prepare warm-start/noise state.
+
+        Args:
+            problem: Synthetic linearly constrained bilevel problem.
+            device: Torch device used for all tensors in this oracle.
+            dtype: Floating-point dtype used by the experiment.
+            verbose: Whether to print diagnostic progress messages.
+        """
         self.problem = problem
         self.device = device
         self.dtype = dtype
@@ -52,6 +59,15 @@ class F2CSAAlgorithm1Final:
     
     def _solve_lower_level_sgd(self, x: torch.Tensor, alpha: float) -> Tuple[torch.Tensor, torch.Tensor, Dict]:
         """
+        Solve the lower-level problem through the shared problem interface.
+
+        Args:
+            x: Upper-level point at which the lower-level problem is solved.
+            alpha: F2CSA accuracy parameter, retained for compatibility.
+
+        Returns:
+            A tuple ``(y_opt, lambda_opt, info)`` from the problem solver.
+
         Fallback aligned solver: always use GUROBI-backed lower-level solve.
         """
         y_opt, lambda_opt, info = self.problem.solve_lower_level(x, solver='pgd')
@@ -60,6 +76,17 @@ class F2CSAAlgorithm1Final:
     
     def _compute_smooth_activation(self, h_val: torch.Tensor, lambda_val: torch.Tensor, delta: float) -> torch.Tensor:
         """
+        Compute the smooth F2CSA active-constraint gate.
+
+        Args:
+            h_val: Constraint residual vector ``h(x, y)``.
+            lambda_val: Recovered lower-level multiplier vector.
+            delta: Accuracy scale used to set the activation transition width.
+
+        Returns:
+            Elementwise activation values ``rho_i`` used in the quadratic
+            penalty term.
+
         Compute smooth activation function ρ_i(x) = σ_h(h_i(x,y)) · σ_λ(λ_i)
         Following F2CSA.tex exactly with piecewise linear functions
         """
@@ -96,6 +123,21 @@ class F2CSAAlgorithm1Final:
                                   y_star: torch.Tensor, lambda_star: torch.Tensor,
                                   alpha: float, delta: float, noise_upper: Optional[torch.Tensor] = None) -> torch.Tensor:
         """
+        Evaluate the F2CSA penalty Lagrangian at ``(x, y)``.
+
+        Args:
+            x: Upper-level point.
+            y: Candidate lower-level point for the penalty objective.
+            y_star: Lower-level solution anchor at ``x``.
+            lambda_star: Recovered lower-level multipliers at ``x``.
+            alpha: Penalty scale; this routine uses ``alpha^-2`` and
+                ``alpha^-4`` weights.
+            delta: Activation scale used by the smooth constraint gates.
+            noise_upper: Optional upper-level quadratic perturbation.
+
+        Returns:
+            Scalar torch tensor containing the penalty-Lagrangian value.
+
         Compute the smooth penalty Lagrangian L_{λ̃,α}(x,y) = f(x,y) + α₁(...) + α₂(...)
         Following F2CSA.tex Equation (415) exactly
         """
@@ -129,6 +171,19 @@ class F2CSAAlgorithm1Final:
                                    lambda_star: torch.Tensor, alpha: float, delta: float,
                                    init_y: Optional[torch.Tensor] = None) -> torch.Tensor:
         """
+        Approximate the penalty-Lagrangian minimizer in ``y`` by PGD.
+
+        Args:
+            x: Upper-level point.
+            y_star: Lower-level solution anchor used in the penalty model.
+            lambda_star: Recovered lower-level multipliers.
+            alpha: F2CSA penalty scale.
+            delta: F2CSA activation scale.
+            init_y: Optional warm-start point for the projected-gradient loop.
+
+        Returns:
+            Projected lower-level penalty minimizer approximation.
+
         Minimize the penalty Lagrangian using first-order PGD optimization.
         This is a first-order method (gradient descent with projection), in contrast to
         DSBLO/SSIGD which use second-order implicit differentiation methods.
@@ -174,6 +229,16 @@ class F2CSAAlgorithm1Final:
 
     def solve_ll(self, x: torch.Tensor, noise_lower: Optional[torch.Tensor] = None) -> torch.Tensor:
         """
+        Solve the lower-level problem and return only the primal variable.
+
+        Args:
+            x: Upper-level point.
+            noise_lower: Optional lower-level noise argument retained for
+                call-site compatibility.
+
+        Returns:
+            Lower-level solution ``y`` at ``x``.
+
         Unified lower-level solver: always use GUROBI-backed solver from problem file.
         Returns only y and caches it for warm starts.
         """
@@ -186,6 +251,21 @@ class F2CSAAlgorithm1Final:
                       warm_ll: bool = False,
                       noise_lower: Optional[torch.Tensor] = None) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """
+        Compute one stochastic F2CSA hypergradient-oracle sample.
+
+        Args:
+            x: Upper-level query point.
+            alpha: Penalty and accuracy scale from the paper.
+            N_g: Nominal minibatch size for the hypergradient estimator.
+            prev_y: Optional previous penalty minimizer for warm-starting.
+            warm_ll: Whether to use ``prev_y`` as the initial penalty point.
+            noise_lower: Optional lower-level stochastic perturbation.
+
+        Returns:
+            A tuple ``(hypergradient, y_tilde, lambda_star, timings)``. Existing
+            callers use the first three entries; ``timings`` records solver,
+            penalty, and hypergradient wall-clock components.
+
         Implement Algorithm 1 with optional LL warm start.
         Returns (hypergradient, y_tilde, lambda_star)
         """
@@ -260,6 +340,11 @@ class F2CSAAlgorithm1Final:
     def optimize(self, x0: torch.Tensor, max_iterations: int = 1000, 
                 alpha: float = 0.05, N_g: int = None, lr: float = 1e-3) -> Dict:
         """
+        Run a standalone oracle-based outer optimization loop.
+
+        This helper is kept for diagnostics. The paper convergence experiments
+        use ``F2CSAAlgorithm2Working`` for the clipped outer method.
+
         Optimize using corrected F2CSA Algorithm 1 with modified penalty parameters
         
         Args:
@@ -353,6 +438,17 @@ class F2CSAAlgorithm1Final:
     
     def test_lower_level_convergence(self, x: torch.Tensor, alpha: float, max_iterations: int = 1000) -> Dict:
         """
+        Compare the penalty minimizer against the lower-level solution.
+
+        Args:
+            x: Upper-level point for the diagnostic.
+            alpha: F2CSA penalty and accuracy scale.
+            max_iterations: Reported iteration budget for compatibility with
+                earlier diagnostics.
+
+        Returns:
+            Dictionary with primal gap, convergence flag, and both ``y`` values.
+
         Test lower-level solution convergence with more iterations
         """
         # Get accurate lower-level solution using CVXPY
@@ -379,6 +475,16 @@ class F2CSAAlgorithm1Final:
     
     def test_hypergradient_accuracy(self, x: torch.Tensor, alpha: float) -> Dict:
         """
+        Compare the oracle hypergradient against a finite-difference probe.
+
+        Args:
+            x: Upper-level point for the diagnostic comparison.
+            alpha: F2CSA penalty and accuracy scale.
+
+        Returns:
+            Dictionary with the oracle gradient, finite-difference value, and
+            relative error diagnostic.
+
         Test hypergradient accuracy with converged lower-level solutions
         """
         # Compute hypergradient using Algorithm 1

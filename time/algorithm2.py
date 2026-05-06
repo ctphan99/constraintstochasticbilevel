@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""
-F2CSA Algorithm 2 - WORKING Implementation
-Uses the correct hypergradient computation from Algorithm 1
+"""Clipped outer F2CSA driver for the paper's synthetic experiments.
+
+Algorithm 2 repeatedly queries the F2CSA stochastic penalty oracle from
+``algorithm1.py`` and applies the clipped update analyzed for Goldstein-style
+stationarity in the manuscript.
 """
 
 import torch
@@ -19,12 +21,22 @@ import warnings
 warnings.filterwarnings('ignore')
 
 class F2CSAAlgorithm2Working:
-    """
-    F2CSA Algorithm 2: Nonsmooth Nonconvex Algorithm with Inexact Stochastic Hypergradient Oracle
-    WORKING implementation using correct hypergradient computation
+    """Clipped outer-loop implementation for the F2CSA synthetic experiments.
+
+    This class is the main paper-facing F2CSA driver. It samples the interpolated
+    query point ``z_t``, calls the Algorithm 1 penalty oracle, clips the
+    direction update, and returns the selected output point and diagnostic
+    trajectories.
     """
     
     def __init__(self, problem: StronglyConvexBilevelProblem, device: str = 'cpu', dtype=torch.float64):
+        """Attach the problem and create the Algorithm 1 oracle helper.
+
+        Args:
+            problem: Synthetic constrained bilevel problem.
+            device: Torch device used by the driver and oracle.
+            dtype: Floating-point dtype used by the experiment.
+        """
         self.problem = problem
         self.device = device
         self.dtype = dtype
@@ -41,7 +53,15 @@ class F2CSAAlgorithm2Working:
         
     def clip_D(self, v: torch.Tensor, D: float) -> torch.Tensor:
         """
-        Clipping function: clip_D(v) := min{1, D/||v||} * v
+        Project a direction vector onto the radius-``D`` Euclidean ball.
+
+        Args:
+            v: Direction vector before clipping.
+            D: Maximum allowed norm for the returned direction.
+
+        Returns:
+            ``v`` unchanged when ``||v|| <= D``; otherwise the rescaled vector
+            with norm exactly ``D``.
         """
         v_norm = torch.norm(v)
         if v_norm <= D:
@@ -55,7 +75,28 @@ class F2CSAAlgorithm2Working:
                  plot_name: str = None, save_warm_name: str = None,
                  log_csv: Optional[str] = None, verbose: bool = False) -> Dict:
         """
-        Run F2CSA Algorithm 2 optimization with WORKING hypergradient computation
+        Run the clipped F2CSA outer method used by the synthetic audit.
+
+        Args:
+            x0: Initial upper-level point.
+            T: Outer iteration budget.
+            D: Direction clipping radius.
+            eta: Initial outer step size.
+            delta: Goldstein-radius parameter used for output grouping.
+            alpha: F2CSA penalty and accuracy scale.
+            N_g: Nominal hypergradient minibatch size. If omitted, a bounded
+                heuristic is selected from ``alpha``.
+            warm_ll: Whether to warm-start the penalty solve with the previous
+                oracle solution.
+            plot_name: Optional path for a diagnostic trajectory plot.
+            save_warm_name: Optional path for saving the selected output point.
+            log_csv: Optional per-iteration CSV path.
+            verbose: Whether to print progress diagnostics.
+
+        Returns:
+            Dictionary with the selected output point, final hypergradient,
+            upper-level losses, hypergradient norms, histories, and iteration
+            count.
         """
         # Set default N_g if not provided
         if N_g is None:

@@ -79,6 +79,8 @@ def create_scaling_plot(results):
     """Create the scaling plot with specified formatting"""
     # Set plot formatting
     plt.rcParams.update({
+        'pdf.fonttype': 42,
+        'ps.fonttype': 42,
         'font.size': 40,
         'axes.titlesize': 46,
         'axes.labelsize': 42,
@@ -129,6 +131,7 @@ def create_scaling_plot(results):
             print(f"{algo}: min={min(times):.4f}s, max={max(times):.4f}s, avg={np.mean(times):.4f}s")
 
 def main():
+    """Run the dimension sweep and write the scaling plot used by the paper."""
     # Define dimensions to test (logarithmic spacing for efficiency)
     dimensions = [
         100, 200, 300, 400, 500,
